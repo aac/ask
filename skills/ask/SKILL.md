@@ -2,7 +2,14 @@
 name: ask
 metadata:
   version: "0.2.1"
-description: Use when you need a human to take an action an agent can't — set up an OAuth credential, sign into a service, place a file at a path the agent can't reach, give feedback on a UI — and the action outlives the chat the filing agent is in. Also trigger in any repo with a .ask/ directory at its root or an ancestor; when the user mentions "what's in my inbox", "what do you need from me", "anything blocking you", "file an ask", "ask request", or ask-XXXX ids; or when an agent uses ask MCP tools (ask_new, ask_list, ask_resolve, …). Also trigger when an agent generates follow-ups, next steps, or open items — each such item should be an ask, not a chat bullet. Fire on phrasings like "next steps require the user", "you'll need to", "the user should", or any list of human-action items. Also trigger — even with no .ask/ directory anywhere — whenever a human-needed item exists and no store exists yet; initialize one with ask init rather than routing it into a handoff doc, recap, or chat-only note.
+description: >
+  Use when you need a human to take an action an agent can't (sign in, set up a
+  credential, place a file, give UI feedback) and the action outlives the
+  current chat. Trigger in any repo with a .ask/ directory; on "what's in my inbox", "what do you need from me", "anything
+  blocking you", "file an ask", "ask request", ask-XXXX ids, or ask MCP tools;
+  and whenever an agent lists follow-ups, next steps, or human-action items
+  ("you'll need to", "the user should"). Each such item is an ask, not a chat
+  bullet; with no store yet, run ask init.
 ---
 
 # ask — agent-to-human request inbox
