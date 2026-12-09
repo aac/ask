@@ -312,6 +312,7 @@ Empty results: no output on stdout, exit code 0.
 | `--urgency=<u>` | Filter to exact urgency. Accepts `blocker`, `normal`, `fyi`. Repeatable (OR). |
 | `--blocks=<ref>` | Filter to items whose `blocks` array contains `ref` (exact match). Repeatable (OR). Composes with `--status` / `--urgency` as AND. Validation: each ref non-empty after trim and 1..1024 chars (matches `ask new --blocks`); a violation exits 2. |
 | `--recipient=<ref>` | Filter to items whose `recipient` field equals `ref` (exact match). Repeatable (OR). Composes with the other filters as AND. Items without a recipient (the implicit-human case) never match an explicit `--recipient` filter — there is no sentinel for "implicit human" in v1; callers that want those omit the flag. Validation: each ref non-empty after trim and 1..1024 chars; a violation exits 2. |
+| `--mentions=<ref>` | Filter to items that name `ref`. An item matches when `ref`, compared exactly, equals its `tracker_ref` after trimming whitespace, or is an element of its `blocks`, or occurs in its `title` or `body` as a whole token: the character immediately before and the one immediately after the occurrence, where there is one, is not a letter, digit or underscore (so `act-3c89` matches in `see act-3c89.` but not in `act-3c89a` or `act-3c89_x`). An item never matches on its own id. ask matches the string and never resolves or interprets it; like every `ask list` query it reads one store. Repeatable (OR). Composes with the other filters as AND. Validation: each ref non-empty after trim and 1..1024 chars (the `--blocks` rule); a violation exits 2. The query a closer runs before closing a tracker issue: `ask list --status=open --mentions=<issue-id>`. |
 | `--all` | Equivalent to no status filter; lists items in every state. Cannot be combined with `--status`. |
 | `--json` | Emit JSON array (§1.4). |
 | `--strict` | Exit `5` if any item file was unreadable and skipped. Stdout and the per-id stderr warnings are the same as without the flag; with nothing skipped the flag changes nothing. The way a consumer that reads only stdout and the exit code detects a partial list (§7.2). |
@@ -452,6 +453,7 @@ never interprets the format (see §13).
     },
     "blocks":    { "type": "string", "minLength": 1, "maxLength": 1024 },
     "recipient": { "type": "string", "minLength": 1, "maxLength": 1024 },
+    "mentions":  { "type": "string", "minLength": 1, "maxLength": 1024 },
     "all":       { "type": "boolean" }
   }
 }
@@ -468,6 +470,14 @@ string ref, exact match against the item's `recipient` field. Items
 without a recipient set never match an explicit filter — the
 implicit-human case is queried by omitting `recipient` and
 post-filtering on the client. Composes with the other filters as AND.
+
+The `mentions` filter is a single string with the rule of `ask list
+--mentions` (§3.4): the item's trimmed `tracker_ref` equals it, its
+`blocks` contains it, or it occurs as a whole token in the title or
+body; an item never matches on its own id. Validated like `blocks`
+(non-empty after trim, 1..1024 characters, code 2 otherwise). Composes
+with the other filters as AND. The argument is optional; no tool's
+required properties change (§12).
 
 Defaults match the CLI: omitted `status` and no `all` → items with `status != closed`. `all: true` plus a `status` value is a validation error.
 

@@ -55,3 +55,45 @@ func TestListfixRefFiltersCountCharacters(t *testing.T) {
 		}
 	}
 }
+
+// TestListMentions: ask_list's `mentions` argument returns the item whose
+// body names the ref as a whole token, not one that holds it inside a
+// longer token, and refuses an empty or whitespace ref with code 2.
+func TestListMentions(t *testing.T) {
+	root := t.TempDir()
+	initRepo(t, root)
+	tr := mcpdriftCall(t, root, "ask_new", map[string]any{"title": "t", "body": "see act-aaaaaa for context"})
+	if tr.IsError {
+		t.Fatalf("ask_new refused: %.200s", tr.Content[0].Text)
+	}
+	var filed core.Item
+	if err := json.Unmarshal([]byte(tr.Content[0].Text), &filed); err != nil {
+		t.Fatalf("ask_new result: %v", err)
+	}
+	if tr := mcpdriftCall(t, root, "ask_new", map[string]any{"title": "u", "body": "see act-aaaaaab"}); tr.IsError {
+		t.Fatalf("ask_new refused: %.200s", tr.Content[0].Text)
+	}
+
+	tr = mcpdriftCall(t, root, "ask_list", map[string]any{"mentions": "act-aaaaaa"})
+	if tr.IsError {
+		t.Fatalf("ask_list mentions refused: %.200s", tr.Content[0].Text)
+	}
+	var items []core.Item
+	if err := json.Unmarshal([]byte(tr.Content[0].Text), &items); err != nil {
+		t.Fatalf("result is not an item array: %v", err)
+	}
+	if len(items) != 1 || items[0].ID != filed.ID {
+		t.Fatalf("want exactly %s, got %d item(s): %.300s", filed.ID, len(items), tr.Content[0].Text)
+	}
+
+	tr = mcpdriftCall(t, root, "ask_list", map[string]any{"mentions": "act-aaaaa"})
+	if err := json.Unmarshal([]byte(tr.Content[0].Text), &items); err != nil || len(items) != 0 {
+		t.Fatalf("prefix ref: want [], got %.300s", tr.Content[0].Text)
+	}
+	for _, bad := range []string{"", "  "} {
+		tr = mcpdriftCall(t, root, "ask_list", map[string]any{"mentions": bad})
+		if code := mcpdriftErrCode(t, tr); code != 2 {
+			t.Fatalf("mentions %q: code %d, want 2", bad, code)
+		}
+	}
+}

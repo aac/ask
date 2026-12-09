@@ -282,6 +282,11 @@ Tools
       recipient  string (single ref); filters to items whose
                  recipient field equals this ref. Items without a
                  recipient never match an explicit filter.
+      mentions   string (single ref); filters to items that name it:
+                 trimmed tracker_ref equals it, blocks contains it,
+                 or it is a whole token in title or body (not
+                 adjoined by a letter, digit or underscore). Never
+                 matches an item's own id.
       all        boolean (mutually exclusive with status)
     Returns: array of Item objects in display order (urgency desc,
     then created_at asc, then id asc). Empty array when none match.

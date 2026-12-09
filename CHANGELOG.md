@@ -8,6 +8,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `ask list --mentions=<ref>` finds the items that name a ref: its `tracker_ref`, an element
+  of its `blocks`, or the ref as a whole token in its title or body (not adjoined by a
+  letter, digit or underscore). An item never matches on its own id, and ask matches the
+  string without resolving it. Repeatable (OR) and composes with the other filters as AND;
+  validated like `--blocks` (exit 2). It is the lookup to run before closing a tracker
+  issue, `ask list --status=open --mentions=<issue-id>`, so asks that the closed work
+  settled or changed are not left asking. MCP `ask_list` takes the same filter as
+  `mentions`; no existing tool's required arguments change. The ask skill now carries
+  that close-time step.
 - `ask update <id> --verifier '<cmd>'` replaces an item's verifier command in place, and
   `--verifier-clear` removes the verifier. Before this there was no way to fix a verifier
   that checked the wrong thing or pinned an exact version short of hand-editing the item
