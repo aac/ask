@@ -121,6 +121,8 @@ An ask whose text has rotted — a relative date that no longer means anything, 
 
 Two things not to do: don't edit `.ask/items/<id>.json` by hand (the store's one-file-per-item shape makes it look safe, and a format change breaks every habit built on it), and never resolve-and-refile an ask that still needs the human — that destroys the item's history and closes something nobody has done.
 
+**Before closing a tracker issue, look for the open asks that name it:** `ask list --status=open --mentions=<issue-id>` (MCP: `ask_list` with `mentions`). It matches the item's `tracker_ref`, its `blocks`, or the id as a whole token in its title or body. For each hit: if your work did what the ask requests, `ask resolve <id> --note` naming the issue; if your work changed what the ask needs, correct it with `ask update`; otherwise leave it (an ask filed minutes ago as part of this work is that case).
+
 Prefer relative-date-free wording when filing, so corrections are rarer: write `2026-08-02` rather than "tomorrow".
 
 ## Dispatching subagents (surface-via-report)

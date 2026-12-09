@@ -172,6 +172,11 @@ func tools() []toolDescriptor {
 						"minLength": 1,
 						"maxLength": maxRecipientRefLen,
 					},
+					"mentions": map[string]any{
+						"type":      "string",
+						"minLength": 1,
+						"maxLength": maxBlocksRefLen,
+					},
 					"all": map[string]any{"type": "boolean"},
 				},
 			},
@@ -434,6 +439,7 @@ type listArgs struct {
 	Urgency   []string `json:"urgency"`
 	Blocks    string   `json:"blocks"`
 	Recipient string   `json:"recipient"`
+	Mentions  string   `json:"mentions"`
 	All       bool     `json:"all"`
 }
 
@@ -514,6 +520,12 @@ func listBody(repoRoot string, raw json.RawMessage) (body string, skipped []core
 			return fail(2, "ask list: "+msg)
 		}
 	}
+	// `mentions` (spec §3.4, §5.3): the --blocks validation rule.
+	if args.Mentions != "" {
+		if msg, ok := core.ValidateRef("mentions", args.Mentions); !ok {
+			return fail(2, "ask list: "+msg)
+		}
+	}
 	if msg, bad := schemaViolation("ask_list", raw); bad {
 		return fail(2, msg)
 	}
@@ -548,6 +560,9 @@ func listBody(repoRoot string, raw json.RawMessage) (body string, skipped []core
 			continue
 		}
 		if !recipientMatches(it.Recipient, args.Recipient) {
+			continue
+		}
+		if args.Mentions != "" && !core.Mentions(it, args.Mentions) {
 			continue
 		}
 		filtered = append(filtered, it)

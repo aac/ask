@@ -53,10 +53,12 @@ func runList(args []string) int {
 	var urgencies stringSliceFlag
 	var blocks stringSliceFlag
 	var recipients stringSliceFlag
+	var mentions stringSliceFlag
 	fs.Var(&statuses, "status", "filter by status (open|resolved|closed); repeatable")
 	fs.Var(&urgencies, "urgency", "filter by urgency (blocker|normal|fyi); repeatable")
 	fs.Var(&blocks, "blocks", "filter to items whose blocks array contains this ref; repeatable (OR)")
 	fs.Var(&recipients, "recipient", "filter to items whose recipient equals this ref; repeatable (OR)")
+	fs.Var(&mentions, "mentions", "filter to items that name this ref: its tracker_ref, an element of its blocks, or a whole token in its title or body (never its own id); repeatable (OR). Before closing a tracker issue: ask list --status=open --mentions=<issue-id>")
 	all := fs.Bool("all", false, "list items in every state (equivalent to no status filter)")
 	asJSON := fs.Bool("json", false, "emit JSON array (spec §1.4)")
 	strict := fs.Bool("strict", false, "exit 5 if any item file was unreadable and skipped; output is unchanged (spec §7.2)")
@@ -94,6 +96,14 @@ func runList(args []string) int {
 	if msg, ok := validateBlocksRefs(blocks); !ok {
 		fmt.Fprintf(os.Stderr, "ask list: %s\n", msg)
 		return 2
+	}
+	// --mentions takes the --blocks rule: a whitespace or oversized ref
+	// would silently match nothing.
+	for _, r := range mentions {
+		if msg, ok := core.ValidateRef("mentions", r); !ok {
+			fmt.Fprintf(os.Stderr, "ask list: %s\n", msg)
+			return 2
+		}
 	}
 	// --recipient filter validated with the same shape as --blocks (a
 	// silent-miss would be confusing if the operator passes whitespace).
@@ -135,6 +145,9 @@ func runList(args []string) int {
 			continue
 		}
 		if !recipientMatches(it.Recipient, recipients) {
+			continue
+		}
+		if !core.MentionsAny(it, mentions) {
 			continue
 		}
 		filtered = append(filtered, it)

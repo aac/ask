@@ -116,6 +116,9 @@ func TestAdvertisedBoundsAreEnforced(t *testing.T) {
 		{"list recipient minLength", "ask_list",
 			map[string]any{"recipient": "r"}, map[string]any{"recipient": ""},
 			[]string{"recipient", "at least 1 character"}},
+		{"list mentions minLength", "ask_list",
+			map[string]any{"mentions": "m"}, map[string]any{"mentions": ""},
+			[]string{"mentions", "at least 1 character"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -213,7 +216,7 @@ func TestEveryDeclaredArgumentIsAccepted(t *testing.T) {
 			"links":    []map[string]any{{"label": "l", "url": "u"}},
 			"blocks":   []string{"act-1234"},
 		}},
-		"ask_list": {{"status": []string{"open"}, "urgency": []string{"normal"}, "blocks": "b", "recipient": "r"},
+		"ask_list": {{"status": []string{"open"}, "urgency": []string{"normal"}, "blocks": "b", "recipient": "r", "mentions": "m"},
 			{"all": true}},
 		"ask_show": {{"id": it.ID}},
 		// body/body_append and verifier/verifier_clear are mutually
