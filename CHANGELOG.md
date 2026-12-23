@@ -136,6 +136,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a human's inbox.
 
 ### Fixed
+- `ask harvest` refuses an argument that is not a flag (exit 2, naming it, neither store
+  changed). It ignored the argument and every flag after it, so `--clean true --json` ran
+  without `--json`.
 - `ask harvest --from` naming the current store in another letter case, on a volume that
   ignores case, is refused at once (exit 2) as the same store. It waited 10 seconds and
   blamed another process's lock.

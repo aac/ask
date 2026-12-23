@@ -83,6 +83,40 @@ func TestHarvestCLIRequiresFromFlag(t *testing.T) {
 	}
 }
 
+// TestHarvestCLIRefusesArguments pins act-b6aa08: flag parsing stops at the
+// first word that is not a flag, so one anywhere is refused by name, before
+// either store changes, instead of dropping the flags after it.
+func TestHarvestCLIRefusesArguments(t *testing.T) {
+	mainDir, src := t.TempDir(), t.TempDir()
+	harvestSeedAt(t, mainDir, "01HXMAIN0000000000000000A")
+	harvestSeedAt(t, src, "01HXWORK0000000000000000B", &core.Item{
+		ID: "ask-aaaa", Title: "wt-filed",
+		Urgency: core.UrgencyNormal, Status: core.StatusOpen,
+		CreatedAt: time.Date(2026, 5, 15, 10, 0, 0, 0, time.UTC), Links: []core.Link{},
+	})
+	inDir(t, mainDir)
+	mainBefore, srcBefore := harvestatomicSnapshot(t, mainDir), harvestatomicSnapshot(t, src)
+
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"--from", src, "--clean", "true", "--json"}, `"true"`},
+		{[]string{"--clean", "true", "--from", src}, `"true"`},
+		{[]string{"stray", "--from", src}, `"stray"`},
+		{[]string{"--from", src, "--", "--json"}, `"--json"`},
+		{[]string{"--from", src, "--clean", ""}, `""`},
+		{[]string{"--from", src, "a\x1b[2Jb"}, `"a [2Jb"`},
+	} {
+		code, out, errOut := subsRun(t, append([]string{"harvest"}, tc.args...)...)
+		if want := "ask harvest: unexpected argument " + tc.want + "\n"; code != 2 || out != "" || errOut != want {
+			t.Errorf("%q: exit %d, stdout %q, stderr %q, want %q", tc.args, code, out, errOut, want)
+		}
+		harvestatomicSameSnapshot(t, "target", mainBefore, harvestatomicSnapshot(t, mainDir))
+		harvestatomicSameSnapshot(t, "source", srcBefore, harvestatomicSnapshot(t, src))
+	}
+}
+
 // TestHarvestCLISourceMissingStoreExits5 covers the "pointed at the wrong
 // directory" case: the path exists but has no .ask/ — same uninitialized
 // signal core.OpenStore raises for the target.

@@ -281,7 +281,7 @@ The full taxonomy. Every CLI invocation returns exactly one of these.
 | Code | Meaning | Examples |
 |---|---|---|
 | `0` | Success | normal completion of any verb |
-| `2` | Validation error | bad flag, missing required arg, title >200 chars, urgency not in set, invalid transition (e.g. `resolve` on a `closed` item), unknown subcommand, unknown help topic, attempt to set `verifier.type` to a reserved-but-unimplemented value (`url`, `mcp`), `ask subscribe` on a `closed` item or with a handler that is not installed (§14.2) |
+| `2` | Validation error | bad flag, missing required arg, title >200 chars, urgency not in set, invalid transition (e.g. `resolve` on a `closed` item), unknown subcommand, unknown help topic, attempt to set `verifier.type` to a reserved-but-unimplemented value (`url`, `mcp`), `ask subscribe` on a `closed` item or with a handler that is not installed (§14.2), `ask harvest` without `--from`, with an argument that is not a flag, or from the current store itself (§14.7) |
 | `3` | Not found | id prefix matches zero items |
 | `4` | Ambiguous id prefix | id prefix matches >1 items |
 | `5` | I/O / disk error | cannot read/write `.ask/`, corrupt `config.json` (§7), an item file that is corrupt or carries a `schema_version` other than `"1"` (§1.1.1) when a verb addresses that item (`ask list` skips it with a warning and exits `5` only if no item was readable, or if `--strict` was given and any item was skipped, §7.2), a refused `ask harvest` (§14.7), atomic-rename failure, no `.ask/` present when one is required (run `ask init` first) |
@@ -1020,6 +1020,8 @@ missed: <event> at <time> by a build that does not fire; not retried
 ### 14.7 `ask harvest`
 
 `ask harvest` copies, for each source item the target does not hold yet: its subs file if it has subscriptions, its fire record if it has one, and then the item. Of the record it carries the record lines (§14.5) as they were written and no other line. With `--clean` the source files of every item the target then fully holds (§14.7.1) are removed after every copy has succeeded. Without the record, a harvested item whose handler ran would meet the `missed` rule in the target store.
+
+Three mistakes in the command exit `2` with nothing written to either store: `--from` missing or empty; a source that is the current store; and any argument that is not a flag, `ask harvest: unexpected argument "<arg>"`. Harvest takes none, and flag parsing stops at the first, so `--clean true --json` would otherwise run without `--json`. A switch is given alone or as `--clean=true`.
 
 The all-or-nothing rule of §1.1.1 covers the two new files: a source subs file or fire record that cannot be read, and a target file in `subs/` or `fires/` whose name differs from a source file's only in case, each refuse the whole harvest before anything is written.
 

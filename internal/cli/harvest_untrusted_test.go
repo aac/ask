@@ -151,7 +151,7 @@ func TestHarvestUntrustedCLIOutput(t *testing.T) {
 		}
 	}
 
-	if code, _, errOut := subsRun(t, "harvest", "--from", sbx, "--clean", "true", "--untrusted"); code != 2 || !strings.Contains(errOut, "--untrusted was not read") {
+	if code, _, errOut := subsRun(t, "harvest", "--from", sbx, "--clean", "true", "--untrusted"); code != 2 || !strings.Contains(errOut, `unexpected argument "true"`) {
 		t.Errorf("an unread --untrusted: exit %d, %q", code, errOut)
 	}
 }

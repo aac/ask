@@ -50,7 +50,8 @@ type harvestUntrustedJSONOutput struct {
 //
 //	0  copy succeeded (including an empty source, items already
 //	   delivered, and already-delivered items that differ)
-//	2  validation error: --from missing, or source == target
+//	2  validation error: an argument that is not a flag, --from missing,
+//	   or source == target
 //	5  I/O error, store-uninitialized, id collision in target, a source
 //	   item to be copied with a fire whose handler may still be running, a
 //	   target file differing from a source item's only in case, an
@@ -74,17 +75,16 @@ func runHarvest(args []string) int {
 			"ask harvest --from <path> [flags]",
 			"Copy items from a worktree's .ask/ into the current store. Used by orchestrators after a worktree subagent completes so the human's main inbox sees what the subagent filed. A re-run is a no-op: an item already delivered is named and not copied again.")
 	}
+	// Harvest takes no positional argument. Flag parsing stops at the first
+	// one, so every flag after it went unread: refuse before acting on the
+	// flags that were read, or reporting one of them missing.
+	if fs.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "ask harvest: unexpected argument %q\n", cleanText(fs.Arg(0)))
+		return 2
+	}
 	if strings.TrimSpace(*from) == "" {
 		fmt.Fprintln(os.Stderr, "ask harvest: --from is required")
 		return 2
-	}
-	// Flag parsing stops at the first word that is not a flag. An
-	// --untrusted after one must not turn into a trusted harvest.
-	for _, a := range fs.Args() {
-		if strings.HasPrefix(a, "-") && strings.HasPrefix(strings.TrimLeft(a, "-"), "untrusted") {
-			fmt.Fprintf(os.Stderr, "ask harvest: %s was not read: it follows an unexpected argument %q\n", cleanText(a), fs.Arg(0))
-			return 2
-		}
 	}
 
 	target, code := openStoreCwd("harvest")
