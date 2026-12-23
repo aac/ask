@@ -62,15 +62,20 @@ Cross-store move
                              that dispatch subagents into git worktrees:
                              each worktree gets its own gitignored .ask/,
                              so items filed there are invisible to the
-                             main checkout until harvested. Pre-flight
-                             checks refuse the call on id collision or
-                             when source==target, and every source item
-                             is read before any is written, so an
-                             unreadable one (exit 5, each id named)
-                             copies nothing; --clean removes source
-                             items after a successful copy so re-running
-                             is a clean no-op. An item's subscriptions
-                             and its fire record travel with it.
+                             main checkout until harvested. An item's
+                             subscriptions and its fire record travel
+                             with it. A re-run is a no-op: an item already
+                             delivered (same id, same created_at) is named
+                             and not copied again, so run it again after a
+                             failure. An id the current store uses for
+                             another item, an item on either side that
+                             cannot be read, or source==target refuses the
+                             call with nothing copied. --clean removes the
+                             source files of every item this store now
+                             holds in full. One whose title, body,
+                             subscriptions or fire record this store does
+                             not match is kept, and named on stderr and
+                             under "differs" in --json; exit stays 0.
 
 Callbacks (no transition)
   ask subscribe <id> --on <event>[,<event>] --handler <name>
@@ -659,7 +664,9 @@ Where it lives
   source store's account of what ran; harvest does not check it.
   While a fire has no result line and started under 90 s ago, its
   handler may still be running, and harvest refuses (exit 5, the item
-  named): retry once the handler has finished.
+  named): retry once the handler has finished. An item delivered before
+  is not copied again, so there it refuses nothing and --clean keeps the
+  source files.
 
 Older builds
   A build of ask from before callbacks leaves subscriptions on disk and

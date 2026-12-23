@@ -106,6 +106,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repair and adopts the existing items.
 
 ### Changed
+- `ask harvest` can be run again. An item delivered before (same id, same `created_at`) is
+  named under `already_delivered` and not copied again, exit 0; it used to refuse the whole
+  run as an id collision. An item is now written after its subscriptions and fire record,
+  so a run that failed part-way is finished by running it again instead of being blocked by
+  its own half-copied item. `--clean` keeps the source files of a delivered item whose title,
+  body, subscriptions or fire record the target does not match, and names it on stderr and
+  under `differs`. The same id with another `created_at` is still a collision, and a target
+  item that cannot be read under a source item's id refuses the run. `--json` gains
+  `already_delivered` and `differs`, always arrays.
 - `ask help workflow`, `ask help mcp` and the spec no longer say that ask runs nothing and
   that every CLI verb has an MCP tool. ask still never runs a verifier and never polls; it
   now runs a subscribed handler on a status change. The MCP server has seven tools, and

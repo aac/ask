@@ -102,12 +102,13 @@ Rules:
   source item before writing any, so if one or more are unreadable
   (non-v1 or corrupt) it exits 5 naming each such id, having copied
   nothing into the target and — `--clean` or not — removed nothing from
-  the source. It never skips an unreadable item. When the same run also
-  has an id collision with the target, the one message names both the
-  colliding ids and every unreadable id.
+  the source. It never skips an unreadable item. A target item that is
+  unreadable under a source item's id refuses the run the same way
+  (§14.7.1). When the same run also has an id collision with the target,
+  the one message names both the colliding ids and every unreadable id.
   The same refusal covers the target side of a case clash: if the
-  target's `items/` holds an entry whose name matches a source item's
-  file name (`<id>.json`) case-insensitively without being exactly that
+  target's `items/` holds an entry whose name matches the file name of a
+  source item to be copied (`<id>.json`) case-insensitively without being exactly that
   name (`ASK-AAAB.json`, `ask-aaab.JSON` against `ask-aaab`), `harvest`
   exits 5 naming the file and the source id, copying and removing
   nothing. On a case-insensitive filesystem the copy would otherwise be
@@ -116,8 +117,8 @@ Rules:
   filesystem, so the store is refused on a case-sensitive one too. It is
   reported in the same message as a collision or unreadable items.
   The target's `subs/` is checked the same way against the subs file
-  (`subs/<id>.json`) of every source item that has subscriptions, the
-  only subs files a harvest writes; such an entry is named with its
+  (`subs/<id>.json`) of every source item to be copied that has
+  subscriptions, the only subs files a harvest writes; such an entry is named with its
   directory (`subs/ASK-AAAB.json`) in that same message. A source item
   with no subscriptions is not checked against `subs/`.
   A store's own `subs/` gets the same care outside `harvest`: when it
@@ -224,6 +225,24 @@ Invoking with an id but no field flag is a validation error (exit 2) — `ask up
 - With `--json`: prints the updated Item object.
 - Idempotent no-op: when the requested text is already exactly what is on disk, no write happens (the item's mtime is untouched), stdout still emits the success shape with `unchanged` in place of `updated`, a warning goes to stderr, and the exit code is 6 (§2) — the same envelope as §1.8.
 
+### 1.8.2 `ask harvest`
+
+- Without `--json`: prints `harvested <n> item(s) from <path>: <ids>` when anything was copied, then `already delivered <n> item(s) from <path>: <ids>` when anything had been delivered before (§14.7.1). With neither, `nothing to harvest from <path>`. Exit 0 in every case.
+- With `--json`: prints the object below.
+- In both forms, each id under `differs` also gets one stderr line: `ask harvest: <id> was delivered before and its source copy differs (<what>); nothing copied, source files kept`.
+
+```json
+{
+  "from":              "../worktree",
+  "harvested":         ["ask-3c89"],
+  "already_delivered": ["ask-7ecd", "ask-91af"],
+  "differs":           ["ask-91af"],
+  "cleaned":           true
+}
+```
+
+The three lists are sorted by id and always arrays, `[]` when empty, never `null`. `differs` is a subset of `already_delivered`. `cleaned` says that `--clean` was given and its pass ran; the source files of the ids in `differs` are still there.
+
 ### 1.9 `ask version`
 
 Prints the binary version (a single line) to stdout. No `--json` variant in v1.
@@ -259,7 +278,7 @@ The full taxonomy. Every CLI invocation returns exactly one of these.
 | `2` | Validation error | bad flag, missing required arg, title >200 chars, urgency not in set, invalid transition (e.g. `resolve` on a `closed` item), unknown subcommand, unknown help topic, attempt to set `verifier.type` to a reserved-but-unimplemented value (`url`, `mcp`), `ask subscribe` on a `closed` item or with a handler that is not installed (§14.2) |
 | `3` | Not found | id prefix matches zero items |
 | `4` | Ambiguous id prefix | id prefix matches >1 items |
-| `5` | I/O / disk error | cannot read/write `.ask/`, corrupt `config.json` (§7), an item file that is corrupt or carries a `schema_version` other than `"1"` (§1.1.1) when a verb addresses that item (`ask list` skips it with a warning and exits `5` only if no item was readable, or if `--strict` was given and any item was skipped, §7.2), atomic-rename failure, no `.ask/` present when one is required (run `ask init` first) |
+| `5` | I/O / disk error | cannot read/write `.ask/`, corrupt `config.json` (§7), an item file that is corrupt or carries a `schema_version` other than `"1"` (§1.1.1) when a verb addresses that item (`ask list` skips it with a warning and exits `5` only if no item was readable, or if `--strict` was given and any item was skipped, §7.2), a refused `ask harvest` (§14.7), atomic-rename failure, no `.ask/` present when one is required (run `ask init` first) |
 | `6` | Already-handled idempotent no-op | `resolve` on a `resolved` item, `close` on a `closed` item, `reopen` on an `open` item, `ask init` in an already-initialized directory when no fields would change, `ask subscribe` when an identical subscription is already stored. Always paired with a stderr warning. Stdout still emits the success-shape (id or item) so scripts can pipe results uniformly. |
 | `8` | Stored, but the event it waits for has already happened | `ask subscribe` on an item that is already `resolved`, with a subscription that names `resolve` (§14.2). The subscription is stored and a stderr line says so; it fires only if the item is reopened and resolved again. Distinct from `0` so a caller that subscribed in order to be told of the resolve learns it has to look at the item now. Only `ask subscribe` returns it. |
 | `7` | Stranded store | `.ask/config.json` is absent but `.ask/items/` holds item files (§7). Distinct from `5` so a consumer can tell "no inbox here" from "an unreachable inbox holding N asks" without inspecting `.ask/items/` itself. `ask init` in that directory is the repair; it adopts the existing items. |
@@ -994,13 +1013,36 @@ missed: <event> at <time> by a build that does not fire; not retried
 
 ### 14.7 `ask harvest`
 
-`ask harvest` copies, for each source item: the item, its subs file if it has subscriptions, and its fire record if it has one. Of the record it carries the record lines (§14.5) as they were written and no other line. With `--clean` all three source files are removed after every copy has succeeded. Without the record, a harvested item whose handler ran would meet the `missed` rule in the target store.
+`ask harvest` copies, for each source item the target does not hold yet: its subs file if it has subscriptions, its fire record if it has one, and then the item. Of the record it carries the record lines (§14.5) as they were written and no other line. With `--clean` the source files of every item the target then fully holds (§14.7.1) are removed after every copy has succeeded. Without the record, a harvested item whose handler ran would meet the `missed` rule in the target store.
 
 The all-or-nothing rule of §1.1.1 covers the two new files: a source subs file or fire record that cannot be read, and a target file in `subs/` or `fires/` whose name differs from a source file's only in case, each refuse the whole harvest before anything is written.
 
-A fire whose handler may still be running refuses it too. The runner takes no lock (§14.4), so a harvest at that moment would carry the fire's `started` line without its result, and the runner would then write the `result` line into the source store (with `--clean`, re-creating the source record holding that line alone): in the target the fire would read as died for a handler that finished. So when any source item's fire record holds a fire with no result line whose `started` line was written less than 90 seconds ago (the running window of §14.6), harvest exits `5`, writes nothing to either store, and names each such item, fire and handler; the caller retries once the handler has finished, at most 90 seconds after it started. A `started` line older than that is a dead runner, whose result will never come, and does not refuse. Harvest refuses rather than waits so that it never holds both store locks for the length of a handler.
+A fire whose handler may still be running refuses it too, on an item to be copied. The runner takes no lock (§14.4), so a harvest at that moment would carry the fire's `started` line without its result, and the runner would then write the `result` line into the source store (with `--clean`, re-creating the source record holding that line alone): in the target the fire would read as died for a handler that finished. So when the fire record of any item to be copied holds a fire with no result line whose `started` line was written less than 90 seconds ago (the running window of §14.6), harvest exits `5`, writes nothing to either store, and names each such item, fire and handler; the caller retries once the handler has finished, at most 90 seconds after it started. A `started` line older than that is a dead runner, whose result will never come, and does not refuse. Harvest refuses rather than waits so that it never holds both store locks for the length of a handler.
 
 Harvest cannot tell whether a handler really ran. A carried fire record is the source store's account, on the same footing as its items and subscriptions. A harvested subscription names a handler on the host of the target store; if none is installed under that name there, its fires are recorded as `not_run`.
+
+#### 14.7.1 Redelivery, retry and `--clean`
+
+Across stores an item is its `(id, created_at)` pair. For each source item, harvest looks up the id in the target:
+
+| The target holds | Result |
+|---|---|
+| nothing under that id | the item is copied and listed under `harvested` |
+| an item with the same `created_at` | it was delivered before. Nothing is written for it and it is listed under `already_delivered`. The target's copy is the ask: no later change to the source is carried, neither an edit nor a status, a subscription or a fire |
+| an item with another `created_at` | a collision. The whole run is refused, exit `5` |
+| an item file that cannot be read | it could be either of the last two, so neither is assumed. The whole run is refused, exit `5`, naming the id |
+
+So a re-run is a no-op with exit `0`, and a run that failed part-way is finished by running it again. For that the item is written last: an item present in the target has everything that came with it, and a failed copy leaves no item behind. It can leave a subs file or fire record in the target with no item. Such a file, from a failed copy or anything else, belongs to no item; the harvest that delivers that id replaces it with the source's, or removes it when the source has none, so that a delivered item never takes on a subscription or a history that is not its own.
+
+An already-delivered item is listed under `differs` too, on every run and with or without `--clean`, when any of these holds:
+
+- its title or its body is not equal to the target's, whichever side was edited;
+- a source subscription is not in the target under the same id with the same handler, arguments and events, whether it was added to the source later or removed from the target;
+- a fire record line of the source is not in the target's record;
+- the target's subs file or fire record cannot be read, and the source has one;
+- a fire in the source may still be running (the 90 second window above). Nothing is copied for a delivered item, so this does not refuse the run.
+
+`--clean` never removes the source files of an item under `differs`; someone who has looked removes them by hand. It removes the source files of every other item, the item file last, so a removal that fails part-way is finished by the next run. A subscription or fire the target has and the source has not is no difference. Nor is any other item field: the status, the resolution note, the verifier and the rest are the target's once the item is delivered, and a later change to one of them in the source goes when the source is cleaned.
 
 ### 14.8 Builds without callbacks
 

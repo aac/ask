@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -12,10 +13,19 @@ import (
 )
 
 // ErrIDCollision is returned by Harvest when the source store contains one
-// or more ids that already exist in the target store. The error wraps the
+// or more ids that the target store holds for a different item: one with
+// another created_at. (The same id with the same created_at is the same
+// item, delivered before, and is no error.) The error wraps the
 // list of colliding ids so callers can surface them to the human; neither
 // store is mutated when this error fires (Harvest is preflighted).
 var ErrIDCollision = errors.New("id collisions in target")
+
+// ErrUnreadableTarget is returned by Harvest when the target holds a
+// source item's id in a file that cannot be read. Whether that is an
+// earlier delivery or a collision cannot be told, so neither is assumed.
+// The message names every such id with its reason; neither store is
+// mutated when this error fires.
+var ErrUnreadableTarget = errors.New("unreadable target item(s)")
 
 // ErrUnreadableSource is returned by Harvest when one or more source items
 // cannot be read (corrupt JSON, an unsupported schema_version, an I/O
@@ -123,7 +133,8 @@ func strayTargetTwins(target *FileStore, subdir, label, ext string, srcIDs []str
 	return twins, nil
 }
 
-// unreadableItems is the per-item failure list behind ErrUnreadableSource:
+// unreadableItems is the per-item failure list behind ErrUnreadableSource
+// and ErrUnreadableTarget:
 // one line of text for the human, while Unwrap keeps each cause (e.g.
 // ErrUnsupportedSchemaVersion) reachable through errors.Is.
 type unreadableItems []error
@@ -138,16 +149,206 @@ func (u unreadableItems) Error() string {
 
 func (u unreadableItems) Unwrap() []error { return u }
 
-// HarvestResult summarizes a Harvest operation. Harvested holds the ids
-// successfully copied from source to target (sorted, never nil — `[]` in
-// the empty case so JSON output is `[]` not `null`). Cleaned reports
-// whether the source-side delete pass ran on those ids.
+// HarvestResult summarizes a Harvest operation. Its slices are sorted by id
+// and never nil.
 type HarvestResult struct {
-	Harvested []string `json:"harvested"`
-	Cleaned   bool     `json:"cleaned"`
+	// Harvested holds the ids copied from source to target by this run.
+	Harvested []string
+	// AlreadyDelivered holds the source ids the target already held as the
+	// same item. Nothing was written for them.
+	AlreadyDelivered []string
+	// Differs holds those of AlreadyDelivered whose source copy is not
+	// accounted for by the target. Their source files are never removed.
+	Differs []HarvestDiff
+	// Cleaned reports whether the source-side delete pass ran. It covers
+	// Harvested and AlreadyDelivered, less Differs.
+	Cleaned bool
 }
 
-// Harvest copies every item from source into target. It is the primitive
+// HarvestDiff is one already-delivered item whose source copy was kept,
+// with what the target's copy does not account for.
+type HarvestDiff struct {
+	ID      string
+	Reasons []string
+}
+
+// harvestItem is one source item as the validation pass read it.
+type harvestItem struct {
+	id   string // the id the file was listed under, never one out of its contents
+	item *Item
+	subs *SubsFile
+	// fires holds the record lines of the fire record; nil when the item
+	// has none, never nil for a record that exists, even an empty one.
+	fires   []byte
+	running []string // fires whose handler may still be running
+}
+
+// deliveredDiff compares an already-delivered source item with the
+// target's copy and says why the source files may not be removed; no
+// reasons means the target holds everything the source has. Harvest
+// carries nothing a second time, so whatever was added to the source after
+// delivery exists there alone.
+//
+// Of the item itself only title and body are compared: status and the
+// other fields move on in the target once it is delivered, and the
+// target's copy is the ask. Subscriptions and fire record lines must each
+// be present in the target, which may hold more of its own. What cannot be
+// read in the target is not known to be there. A fire that may still be
+// running will write its result into the source store, so its record stays.
+func deliveredDiff(target *FileStore, src harvestItem, tgt *Item) []string {
+	var reasons []string
+	if src.item.Title != tgt.Title {
+		reasons = append(reasons, "title")
+	}
+	if src.item.Body != tgt.Body {
+		reasons = append(reasons, "body")
+	}
+	if len(src.subs.Subscriptions) > 0 {
+		have, err := target.LoadSubs(src.id)
+		if err != nil {
+			reasons = append(reasons, fmt.Sprintf("subscriptions unreadable in the target: %v", err))
+		} else if n := subsMissing(src.subs, have); n > 0 {
+			reasons = append(reasons, fmt.Sprintf("%d subscription(s) not in the target", n))
+		}
+	}
+	if len(src.fires) > 0 {
+		have, _, err := target.readFiresFile(src.id)
+		if err != nil {
+			reasons = append(reasons, fmt.Sprintf("fire record unreadable in the target: %v", err))
+		} else if n := fireLinesMissing(src.fires, have); n > 0 {
+			reasons = append(reasons, fmt.Sprintf("%d fire record line(s) not in the target", n))
+		}
+	}
+	if len(src.running) > 0 {
+		reasons = append(reasons, "a handler may still be running")
+	}
+	return reasons
+}
+
+// subsMissing counts the subscriptions in src that have does not hold
+// under the same id with the same handler, arguments and events.
+func subsMissing(src, have *SubsFile) int {
+	n := 0
+	for i := range src.Subscriptions {
+		found := false
+		for j := range have.Subscriptions {
+			if have.Subscriptions[j].ID == src.Subscriptions[i].ID &&
+				have.Subscriptions[j].sameAs(&src.Subscriptions[i]) {
+				found = true
+				break
+			}
+		}
+		if !found {
+			n++
+		}
+	}
+	return n
+}
+
+// fireLinesMissing counts the record lines in src that are not, byte for
+// byte, record lines of have.
+func fireLinesMissing(src, have []byte) int {
+	have, _ = fireRecordLines(have)
+	held := map[string]bool{}
+	for _, l := range bytes.Split(have, []byte{'\n'}) {
+		held[string(l)] = true // the empty tail of the split included
+	}
+	n := 0
+	for _, l := range bytes.Split(src, []byte{'\n'}) {
+		if !held[string(l)] {
+			n++
+		}
+	}
+	return n
+}
+
+// deliver writes one item the target does not hold: its subscriptions and
+// fire record first and the item last, so that an item present in the
+// target has everything that came with it, and a write that fails part-way
+// leaves no item to stop the retry. A subs or fires file already in the
+// target under this id belongs to no item. It is replaced, or removed when
+// the source has none, so the item never takes on a subscription or a
+// history that is not its own.
+func (s *FileStore) deliver(it harvestItem) error {
+	if len(it.subs.Subscriptions) > 0 {
+		if err := s.saveSubs(it.subs); err != nil {
+			return fmt.Errorf("write target subscriptions %s: %w", it.id, err)
+		}
+	} else if err := s.removeLeftover(subsSubdir, it.id+".json"); err != nil {
+		return fmt.Errorf("remove leftover target subscriptions %s: %w", it.id, err)
+	}
+	if it.fires != nil {
+		if err := s.writeFiresFile(it.id, it.fires); err != nil {
+			return fmt.Errorf("write target fire record %s: %w", it.id, err)
+		}
+	} else if err := s.removeLeftover(firesSubdir, it.id+".jsonl"); err != nil {
+		return fmt.Errorf("remove leftover target fire record %s: %w", it.id, err)
+	}
+	if err := s.Save(it.item); err != nil {
+		return fmt.Errorf("write target %s: %w", it.id, err)
+	}
+	return nil
+}
+
+// removeLeftover removes name from the store's subdir when the directory
+// lists exactly that name. It never probes the path, which on a filesystem
+// that folds case would remove a file spelled another way.
+func (s *FileStore) removeLeftover(subdir, name string) error {
+	dir := filepath.Join(s.root, subdir)
+	if fi, err := os.Lstat(dir); err == nil && subdir == firesSubdir && !fi.IsDir() {
+		// A symlink where fires/ should be is refused by every read of a
+		// fire record, so nothing in it can pass for the item's, and it is
+		// not followed to delete outside the store.
+		return nil
+	}
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read %s dir: %w", subdir, err)
+	}
+	for _, e := range entries {
+		if e.Name() == name {
+			return os.Remove(filepath.Join(dir, name))
+		}
+	}
+	return nil
+}
+
+// removeSource deletes a source item's files, the item last, so that a
+// delete that fails part-way leaves an item the next run finds and
+// finishes.
+func (s *FileStore) removeSource(it harvestItem) error {
+	subsPath, err := s.subsPath(it.id)
+	if err != nil {
+		return fmt.Errorf("cleanup source: %w", err)
+	}
+	if err := os.Remove(subsPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("cleanup source subscriptions %s: %w", it.id, err)
+	}
+	// Only a record that was read, and so is in the target, is removed.
+	if it.fires != nil {
+		firesPath, err := s.firesPath(it.id)
+		if err != nil {
+			return fmt.Errorf("cleanup source: %w", err)
+		}
+		if err := os.Remove(firesPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("cleanup source fire record %s: %w", it.id, err)
+		}
+	}
+	path, err := s.itemPath(it.id)
+	if err != nil {
+		return fmt.Errorf("cleanup source: %w", err)
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("cleanup source %s: %w", it.id, err)
+	}
+	return nil
+}
+
+// Harvest copies every item from source that target does not hold yet
+// into target. It is the primitive
 // that lets an orchestrator surface asks filed in a worktree-dispatched
 // subagent's .ask/ (the source) into the main checkout's .ask/ (the
 // target) so the human sees them. Worktree .ask/ stores are independent
@@ -155,34 +356,37 @@ type HarvestResult struct {
 // creates its own project_id.
 //
 // Behavior:
-//   - Pre-flight: if any source id already exists in target, returns
-//     ErrIDCollision wrapping the colliding ids. Neither store is touched.
-//     When the validation pass below also fails, the one error carries
-//     both (it is ErrIDCollision and ErrUnreadableSource).
-//     A target file whose name differs from a source item's only in case
-//     is refused the same way (ErrStrayTarget, naming the file), and is
-//     reported together with either of the other two. So is a file in
-//     the target's subs directory that differs only in case from the subs
-//     file of a source item that has subscriptions (act-48158e).
 //   - Validation pass: every source item is Load'd via the canonical
 //     schema before anything is written. If any is unreadable, returns
 //     ErrUnreadableSource naming every unreadable id; neither store is
 //     touched. Harvest never skips an unreadable item — skipping plus
 //     clean would lose an ask.
 //     That includes a file whose `id` member is not the id it is named
-//     for (ErrIDMismatch): the preflight above compared file names, so a
-//     file claiming another id would otherwise be written wherever its
-//     contents say (act-7ee74d).
+//     for (ErrIDMismatch): ids are matched against the target by file
+//     name, so a file claiming another id would otherwise be written
+//     wherever its contents say (act-7ee74d).
 //     Each item's subscriptions (.ask/subs/<id>.json) are read in the same
 //     pass; an unreadable subs file fails the harvest the same way. So is
 //     its fire record (.ask/fires/<id>.jsonl), and so does that fail it.
-//     A fire record holding a fire that may still be running (a started
-//     line with no result, younger than FireRunningWindow) refuses the
-//     harvest too (ErrFireRunning, naming the item and fire): the runner
-//     takes no lock and would write its result into the source after the
-//     copy (act-afab33).
-//   - Copy pass: each loaded item is Save'd to target, then its
-//     subscriptions, if it has any, then its fire record, if it has one:
+//   - Identity: across stores an item is its (id, created_at) pair. A
+//     source id the target holds with the same created_at was delivered
+//     before: nothing is written for it, whatever changed on either side,
+//     and it is listed under AlreadyDelivered. With another created_at it
+//     is a collision (ErrIDCollision), and in a target file that cannot be
+//     read it could be either (ErrUnreadableTarget); both refuse the whole
+//     run. One error carries every refusal that applies.
+//   - A target file whose name differs from a file this run would write
+//     only in case refuses the run (ErrStrayTarget, naming the file):
+//     items/, and subs/ and fires/ for an item that has such a file
+//     (act-48158e).
+//   - An item to be copied whose fire record holds a fire that may still
+//     be running (a started line with no result, younger than
+//     FireRunningWindow) refuses the run too (ErrFireRunning, naming the
+//     item and fire): the runner takes no lock and would write its result
+//     into the source after the copy (act-afab33). On an already-delivered
+//     item it refuses nothing, since nothing is copied; it keeps the
+//     source files (see deliveredDiff).
+//   - Copy pass: see deliver. Of the fire record it writes
 //     its record lines as they were written, and no other line (see
 //     fireRecordLines), so nothing but fire record lines is written into
 //     the target. Without the record, an item whose handler ran would
@@ -190,8 +394,10 @@ type HarvestResult struct {
 //     tell whether a handler really ran: a carried record is the source
 //     store's account, as its items and subscriptions are.
 //   - Optional cleanup: when clean is true, after every copy succeeds the
-//     source files (item, subscriptions and fire record) are removed — by the id each file was listed under,
-//     never by an id read out of its contents. The two passes are ordered (all writes
+//     source files (item, subscriptions and fire record) of every item
+//     the target now fully holds are removed: those just copied, and those
+//     delivered before that deliveredDiff finds nothing against. The two
+//     passes are ordered (all writes
 //     first, then all deletes) so a copy failure never leaves a source
 //     item deleted without a corresponding target copy.
 //
@@ -199,8 +405,7 @@ type HarvestResult struct {
 // (spec §8), so no other writer changes either store between the pre-flight
 // and the last copy or delete.
 //
-// Returns the (sorted) list of ids harvested in HarvestResult.Harvested.
-// An empty source returns an empty list with no error.
+// An empty source returns empty lists with no error.
 func Harvest(target, source *FileStore, clean bool) (*HarvestResult, error) {
 	unlock, err := lockStores(target, source)
 	if err != nil {
@@ -222,31 +427,16 @@ func Harvest(target, source *FileStore, clean bool) (*HarvestResult, error) {
 	for _, id := range tgtIDs {
 		tgtSet[id] = struct{}{}
 	}
-	var collisions []string
-	for _, id := range srcIDs {
-		if _, ok := tgtSet[id]; ok {
-			collisions = append(collisions, id)
-		}
-	}
-	twins, err := strayTargetTwins(target, itemsSubdir, "", ".json", srcIDs)
-	if err != nil {
-		return nil, err
-	}
-	// A collision does not return yet: the validation pass below still
-	// runs, so one refused harvest names every problem in the source
-	// instead of the collision alone (act-16ad85).
 
 	// Validate before writing: read every source item first, so one
 	// unreadable item fails the whole harvest with the target untouched
 	// rather than leaving the items that sorted ahead of it copied
-	// (act-f80d7a). Every unreadable id is reported, not just the first.
-	items := make([]*Item, 0, len(srcIDs))
-	subs := make([]*SubsFile, 0, len(srcIDs))
-	var unreadable unreadableItems
-	fires := make([][]byte, 0, len(srcIDs)) // nil for an item with no fire record
-	var subbed []string                     // readable source ids that have subscriptions
-	var fired []string                      // readable source ids that have a fire record
-	var running []string                    // fires whose handler may still be running
+	// (act-f80d7a). Every problem is reported, not just the first
+	// (act-16ad85).
+	var fresh, delivered []harvestItem // not in the target yet; there already
+	differs := []HarvestDiff{}
+	var collisions []string
+	var unreadable, unreadableTgt unreadableItems
 	now := harvestNow()
 	for _, id := range srcIDs {
 		if checkID(id) != nil {
@@ -271,22 +461,48 @@ func Harvest(target, source *FileStore, clean bool) (*HarvestResult, error) {
 			unreadable = append(unreadable, fmt.Errorf("%s: %w", id, err))
 			continue
 		}
+		src := harvestItem{id: id, item: it, subs: f}
 		if hasRecord {
-			// Never nil for a record that exists, even an empty one: nil
-			// is how the passes below know there is none.
-			record, _ = fireRecordLines(record)
-			fired = append(fired, id)
-			running = append(running, runningFires(id, record, now)...)
+			src.fires, _ = fireRecordLines(record)
+			src.running = runningFires(id, src.fires, now)
 		}
-		items = append(items, it)
-		subs = append(subs, f)
-		fires = append(fires, record)
-		if len(f.Subscriptions) > 0 {
-			subbed = append(subbed, id)
+		if _, held := tgtSet[id]; !held {
+			fresh = append(fresh, src)
+			continue
+		}
+		tgt, err := target.Load(id)
+		if err != nil {
+			unreadableTgt = append(unreadableTgt, fmt.Errorf("%s: %w", id, err))
+			continue
+		}
+		if !tgt.CreatedAt.Equal(it.CreatedAt) {
+			collisions = append(collisions, id)
+			continue
+		}
+		delivered = append(delivered, src)
+		if reasons := deliveredDiff(target, src, tgt); len(reasons) > 0 {
+			differs = append(differs, HarvestDiff{ID: id, Reasons: reasons})
 		}
 	}
-	// Only a subs file the copy pass would write can land in a stray: an
-	// item with no subscriptions writes nothing under subs/.
+
+	// Only a file the copy pass would write can land in a stray: an item
+	// already delivered writes nothing, and one with no subscriptions
+	// writes nothing under subs/.
+	var freshIDs, subbed, fired, running []string
+	for _, src := range fresh {
+		freshIDs = append(freshIDs, src.id)
+		if len(src.subs.Subscriptions) > 0 {
+			subbed = append(subbed, src.id)
+		}
+		if src.fires != nil {
+			fired = append(fired, src.id)
+		}
+		running = append(running, src.running...)
+	}
+	twins, err := strayTargetTwins(target, itemsSubdir, "", ".json", freshIDs)
+	if err != nil {
+		return nil, err
+	}
 	subsTwins, err := strayTargetTwins(target, subsSubdir, subsSubdir+"/", ".json", subbed)
 	if err != nil {
 		return nil, err
@@ -297,86 +513,59 @@ func Harvest(target, source *FileStore, clean bool) (*HarvestResult, error) {
 		return nil, err
 	}
 	twins = append(twins, firesTwins...)
+
 	var refusal error
-	switch {
-	case len(collisions) > 0 && len(unreadable) > 0:
-		refusal = fmt.Errorf("%w: %v; %w (%d), nothing copied: %w",
-			ErrIDCollision, collisions, ErrUnreadableSource, len(unreadable), unreadable)
-	case len(collisions) > 0:
-		refusal = fmt.Errorf("%w: %v", ErrIDCollision, collisions)
-	case len(unreadable) > 0:
-		refusal = fmt.Errorf("%w (%d), nothing copied: %w",
-			ErrUnreadableSource, len(unreadable), unreadable)
-	}
-	if len(running) > 0 {
-		r := fmt.Errorf("%w, nothing copied: %s; its result would be written to the source store after the copy, so retry once it has finished, at most %d s after it started",
-			ErrFireRunning, strings.Join(running, ", "), int(FireRunningWindow/time.Second))
-		if refusal != nil {
-			refusal = fmt.Errorf("%w; %w", refusal, r)
+	refuse := func(e error) {
+		if refusal == nil {
+			refusal = e
 		} else {
-			refusal = r
+			refusal = fmt.Errorf("%w; %w", refusal, e)
 		}
 	}
 	if len(twins) > 0 {
-		stray := fmt.Errorf("%w, nothing copied: %s", ErrStrayTarget, strings.Join(twins, ", "))
-		if refusal != nil {
-			return nil, fmt.Errorf("%w; %w", stray, refusal)
-		}
-		return nil, stray
+		refuse(fmt.Errorf("%w, nothing copied: %s", ErrStrayTarget, strings.Join(twins, ", ")))
+	}
+	if len(collisions) > 0 {
+		refuse(fmt.Errorf("%w: %v", ErrIDCollision, collisions))
+	}
+	if len(unreadableTgt) > 0 {
+		refuse(fmt.Errorf("%w (%d), nothing copied: %w", ErrUnreadableTarget, len(unreadableTgt), unreadableTgt))
+	}
+	if len(unreadable) > 0 {
+		refuse(fmt.Errorf("%w (%d), nothing copied: %w", ErrUnreadableSource, len(unreadable), unreadable))
+	}
+	if len(running) > 0 {
+		refuse(fmt.Errorf("%w, nothing copied: %s; its result would be written to the source store after the copy, so retry once it has finished, at most %d s after it started",
+			ErrFireRunning, strings.Join(running, ", "), int(FireRunningWindow/time.Second)))
 	}
 	if refusal != nil {
 		return nil, refusal
 	}
 
-	// items[i] was loaded from the file listed as srcIDs[i] (no id was
-	// skipped, or we returned above). Everything below that names a
-	// source file uses srcIDs — the listing — not it.ID.
-	for i, it := range items {
-		if err := target.Save(it); err != nil {
-			return nil, fmt.Errorf("write target %s: %w", srcIDs[i], err)
+	res := &HarvestResult{Harvested: []string{}, AlreadyDelivered: []string{}, Differs: differs, Cleaned: clean}
+	for _, src := range fresh {
+		if err := target.deliver(src); err != nil {
+			return nil, err
 		}
-		if len(subs[i].Subscriptions) > 0 {
-			if err := target.saveSubs(subs[i]); err != nil {
-				return nil, fmt.Errorf("write target subscriptions %s: %w", srcIDs[i], err)
-			}
-		}
-		if fires[i] != nil {
-			if err := target.writeFiresFile(srcIDs[i], fires[i]); err != nil {
-				return nil, fmt.Errorf("write target fire record %s: %w", srcIDs[i], err)
-			}
+		res.Harvested = append(res.Harvested, src.id)
+	}
+	keep := map[string]bool{}
+	for _, d := range differs {
+		keep[d.ID] = true
+	}
+	removable := fresh
+	for _, src := range delivered {
+		res.AlreadyDelivered = append(res.AlreadyDelivered, src.id)
+		if !keep[src.id] {
+			removable = append(removable, src)
 		}
 	}
-	harvested := append([]string{}, srcIDs...)
-
 	if clean {
-		for i, id := range harvested {
-			path, err := source.itemPath(id)
-			if err != nil {
-				return nil, fmt.Errorf("cleanup source: %w", err)
-			}
-			if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return nil, fmt.Errorf("cleanup source %s: %w", id, err)
-			}
-			subsPath, err := source.subsPath(id)
-			if err != nil {
-				return nil, fmt.Errorf("cleanup source: %w", err)
-			}
-			if err := os.Remove(subsPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return nil, fmt.Errorf("cleanup source subscriptions %s: %w", id, err)
-			}
-			// Only a record that was read, and so copied, is removed.
-			if fires[i] == nil {
-				continue
-			}
-			firesPath, err := source.firesPath(id)
-			if err != nil {
-				return nil, fmt.Errorf("cleanup source: %w", err)
-			}
-			if err := os.Remove(firesPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-				return nil, fmt.Errorf("cleanup source fire record %s: %w", id, err)
+		for _, src := range removable {
+			if err := source.removeSource(src); err != nil {
+				return nil, err
 			}
 		}
 	}
-
-	return &HarvestResult{Harvested: harvested, Cleaned: clean}, nil
+	return res, nil
 }

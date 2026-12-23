@@ -82,7 +82,7 @@ func TestHstrayHarvestRefusesCaseTwinInTarget(t *testing.T) {
 func TestHstrayHarvestOnlyTwinsRefuse(t *testing.T) {
 	base := time.Date(2026, 5, 15, 10, 0, 0, 0, time.UTC)
 	tgt := harvestSeed(t, t.TempDir(), "01HXMAIN0000000000000000A",
-		NewItem("ask-aaaa", "target's", UrgencyNormal, StatusOpen, base))
+		NewItem("ask-aaaa", "target's", UrgencyNormal, StatusOpen, base.Add(-time.Second)))
 	strayPlant(t, tgt, "ASK-AAAB")
 	src := harvestSeed(t, t.TempDir(), "01HXWORK0000000000000000B",
 		NewItem("ask-cccc", "unrelated", UrgencyNormal, StatusOpen, base))

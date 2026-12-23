@@ -114,8 +114,8 @@ func TestHarvestEmptySourceIsNoop(t *testing.T) {
 }
 
 // TestHarvestCollisionAbortsPreflight verifies the safety guarantee: if
-// any source id is already in target, the call errors out without
-// modifying either store. (Theoretical at 2^16 id namespace; the test
+// any source id is in target for another item (a different created_at),
+// the call errors out without modifying either store. (Theoretical at 2^16 id namespace; the test
 // forces the collision by direct seeding.)
 func TestHarvestCollisionAbortsPreflight(t *testing.T) {
 	srcDir, tgtDir := t.TempDir(), t.TempDir()
@@ -125,7 +125,7 @@ func TestHarvestCollisionAbortsPreflight(t *testing.T) {
 		&Item{ID: "ask-bbbb", Title: "also-src", Urgency: UrgencyNormal, Status: StatusOpen, CreatedAt: base, Links: []Link{}},
 	)
 	target := harvestSeed(t, tgtDir, "01HXTARGET000000000000000B",
-		&Item{ID: "ask-aaaa", Title: "tgt-already", Urgency: UrgencyNormal, Status: StatusOpen, CreatedAt: base, Links: []Link{}},
+		&Item{ID: "ask-aaaa", Title: "tgt-already", Urgency: UrgencyNormal, Status: StatusOpen, CreatedAt: base.Add(-time.Second), Links: []Link{}},
 	)
 
 	_, err := Harvest(target, source, false)

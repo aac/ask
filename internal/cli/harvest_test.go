@@ -115,7 +115,7 @@ func TestHarvestCLICollisionExits5(t *testing.T) {
 	mainDir, wtDir := t.TempDir(), t.TempDir()
 	base := time.Date(2026, 5, 15, 10, 0, 0, 0, time.UTC)
 	harvestSeedAt(t, mainDir, "01HXMAIN0000000000000000A",
-		&core.Item{ID: "ask-eeee", Title: "main", Urgency: core.UrgencyNormal, Status: core.StatusOpen, CreatedAt: base, Links: []core.Link{}},
+		&core.Item{ID: "ask-eeee", Title: "main", Urgency: core.UrgencyNormal, Status: core.StatusOpen, CreatedAt: base.Add(-time.Second), Links: []core.Link{}},
 	)
 	harvestSeedAt(t, wtDir, "01HXWORK0000000000000000B",
 		&core.Item{ID: "ask-eeee", Title: "worktree-same-id", Urgency: core.UrgencyNormal, Status: core.StatusOpen, CreatedAt: base, Links: []core.Link{}},
@@ -364,5 +364,56 @@ func TestHarvestCLIUnreadableSourceCopiesNothing(t *testing.T) {
 				t.Fatalf("stderr should name schema_version: %q", stderr)
 			}
 		})
+	}
+}
+
+// TestHarvestCLIRerun pins act-01176a at the command line: a re-run exits 0
+// and names the id as already delivered, and an edit made to the source
+// after delivery is reported and survives --clean.
+func TestHarvestCLIRerun(t *testing.T) {
+	mainDir, wtDir := t.TempDir(), t.TempDir()
+	base := time.Date(2026, 5, 15, 10, 0, 0, 0, time.UTC)
+	harvestSeedAt(t, mainDir, "01HXMAIN0000000000000000A")
+	harvestSeedAt(t, wtDir, "01HXWORK0000000000000000B",
+		core.NewItem("ask-aaaa", "wt", core.UrgencyNormal, core.StatusOpen, base))
+	inDir(t, mainDir)
+	run := func(args ...string) (string, string) {
+		t.Helper()
+		code, stdout, stderr := subsRun(t, append([]string{"harvest", "--from", wtDir}, args...)...)
+		if code != 0 {
+			t.Fatalf("harvest %v: exit %d; stderr %q", args, code, stderr)
+		}
+		return stdout, stderr
+	}
+	run()
+
+	if out, errOut := run(); out != "already delivered 1 item(s) from "+wtDir+": ask-aaaa\n" || errOut != "" {
+		t.Errorf("re-run: stdout %q, stderr %q", out, errOut)
+	}
+	out, _ := run("--json")
+	for _, want := range []string{`"harvested": []`, `"differs": []`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("re-run --json lacks %s:\n%s", want, out)
+		}
+	}
+
+	inDir(t, wtDir)
+	if code, _, errOut := subsRun(t, "update", "ask-aaaa", "--body-append", "x"); code != 0 {
+		t.Fatalf("update: exit %d; %s", code, errOut)
+	}
+	inDir(t, mainDir)
+	out, errOut := run("--clean", "--json")
+	var got harvestJSONOutput
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatalf("json parse: %v\n%s", err, out)
+	}
+	if len(got.Harvested) != 0 || len(got.AlreadyDelivered) != 1 || len(got.Differs) != 1 || got.Differs[0] != "ask-aaaa" || !got.Cleaned {
+		t.Errorf("clean after a source edit: %+v", got)
+	}
+	if !strings.Contains(errOut, "ask-aaaa") || !strings.Contains(errOut, "(body)") {
+		t.Errorf("stderr must name the id and what differs, got %q", errOut)
+	}
+	if _, err := os.Stat(filepath.Join(wtDir, ".ask", "items", "ask-aaaa.json")); err != nil {
+		t.Errorf("the edited source item was removed: %v", err)
 	}
 }

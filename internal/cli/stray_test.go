@@ -76,7 +76,7 @@ func TestStrayHarvestNamesCollisionAndStray(t *testing.T) {
 	}
 	strayStore(t, src, "01HXWORK0000000000000000B")
 	harvestSeedAt(t, tgt, "01HXMAIN0000000000000000A", core.NewItem("ask-aaaa", "target's",
-		core.UrgencyNormal, core.StatusOpen, time.Date(2026, 5, 15, 10, 0, 0, 0, time.UTC)))
+		core.UrgencyNormal, core.StatusOpen, time.Date(2026, 5, 15, 9, 0, 0, 0, time.UTC)))
 	before := idguardTree(t, tmp)
 
 	inDir(t, tgt)
