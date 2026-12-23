@@ -7,9 +7,9 @@ description: >
   credential, place a file, give UI feedback) and the action outlives the
   current chat. Trigger in any repo with a .ask/ directory; on "what's in my inbox", "what do you need from me", "anything
   blocking you", "file an ask", "ask request", ask-XXXX ids, or ask MCP tools;
-  and whenever an agent lists follow-ups, next steps, or human-action items
-  ("you'll need to", "the user should"). Each such item is an ask, not a chat
-  bullet; with no store yet in the user's own tree, run ask init.
+  and whenever listing follow-ups, next steps, or human-action items
+  ("you'll need to", "the user should"). Each is an ask, not a chat bullet; if
+  the user's own tree has no store, run ask init.
 ---
 
 # ask — agent-to-human request inbox
