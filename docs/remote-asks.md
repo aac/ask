@@ -45,12 +45,15 @@ A run that returns nothing delivers no work either, so row 6 is not a design cas
 ### 4.1 Row 2: run the verb at the inbox
 
 ```sh
-ssh host "cd /path/to/project && ask new $(printf '%q ' "$title" --body "$body")"   # file
-ssh host 'cd /path/to/project && ask show ask-3c89 --json'                           # read the answer
+# single-quote each argument for the far shell
+sq() { for a in "$@"; do printf "'%s' " "$(printf '%s\n' "$a" | sed "s/'/'\\\\''/g")"; done; }
+
+ssh host "cd /path/to/project && ask new $(sq "$title" --body "$body")"   # file; prints the id
+ssh host "cd /path/to/project && ask show ask-3c89 --json"                # read the answer
 ```
 
 - **Who runs which end.** The filing agent runs both. The loop is whole: it polls, runs the verifier on the machine the request concerns, and closes, as it would locally. A subscription placed this way runs its handler on the host.
-- **Quote every argument for the far shell.** The far side hands one string to a shell. With the body inside double quotes, a `$(...)` in the body ran on the host (R2). An agent with an MCP client avoids quoting altogether: its server command is the fixed string `ssh host 'cd /path/to/project && ask mcp'` and every value travels as JSON (R2).
+- **Quote every argument for the far shell.** The far side hands one string to a shell. With the body inside double quotes, a `$(...)` in the body ran on the host (R2). `sq` puts each argument in single quotes, which every POSIX shell reads the same way; it drops newlines at the end of an argument. `printf %q` is not enough: for a value with a newline, bash and zsh emit `$'...'`, which dash does not understand, so the stored text is altered, and with single quotes in the text a `$(...)` can run. An agent with an MCP client avoids quoting altogether: its server command is the fixed string `ssh host 'cd /path/to/project && ask mcp'` and every value travels as JSON (R2).
 - **No local fallback.** When ssh fails (exit 255) the ask is not filed. A wrapper that files locally instead has rebuilt the gap in §1.
 - **The directory mapping is the operator's.** Which directory on the host matches the caller's is a fact about one deployment. It is most of the wrapper in §2 and the reason this is a recipe and not a feature (§9).
 
@@ -151,7 +154,7 @@ git init -q repo && (cd repo && /tmp/ask init >/dev/null && /tmp/ask new t --bod
 # R2  a verb run through a shell that is handed one string, as `ssh host` does
 rsh() { sh -c "$1"; }; body='see $(touch '$HOME'/injected)'
 rsh "cd $HOME/inbox && /tmp/ask new naive --body \"$body\"" >/dev/null; ls injected   # exists: the far shell ran text from the body
-rm injected; q=$(rsh "cd $HOME/inbox && /tmp/ask new $(printf '%q ' quoted --body "$body")"); ls injected   # No such file
+rm injected; q=$(rsh "cd $HOME/inbox && /tmp/ask new $(sq quoted --body "$body")"); ls injected   # No such file; sq is §4.1's function
 (cd inbox && /tmp/ask resolve $q --note done) && rsh "cd $HOME/inbox && /tmp/ask show $q --json" | grep '"status"'   # resolved
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"ask_list","arguments":{"status":["resolved"]}}}' | rsh "cd $HOME/inbox && /tmp/ask mcp" | tail -1   # the item, as JSON

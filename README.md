@@ -102,6 +102,32 @@ A few verbs are CLI-only because they set up or administer a store rather than a
 item mid-loop: `init`, `harvest`, and the callback verbs `subscribe`, `unsubscribe` and
 `fires` (next section).
 
+## Filing from another machine
+
+A `.ask/` store belongs to one working tree and does not sync, so `ask new` in a container,
+a CI job or on a second machine stores the item there and your inbox does not change. A
+trusted machine with ssh access to the inbox's host can run the verb there instead:
+
+```sh
+# single-quote each argument for the far shell
+sq() { for a in "$@"; do printf "'%s' " "$(printf '%s\n' "$a" | sed "s/'/'\\\\''/g")"; done; }
+
+ssh host "cd /path/to/project && ask new $(sq "$title" --body "$body")"   # file; prints the id
+ssh host "cd /path/to/project && ask show ask-3c89 --json"                # read the answer
+```
+
+- Quote every argument for the far shell, as `sq` does: ssh hands it one string, and an
+  unquoted `$(...)` in a body would run on the host. `printf %q` is not a substitute; its
+  `$'...'` output breaks in shells such as dash.
+- Don't fall back to a local store when ssh fails. That files an ask nobody will see.
+- Which directory on the host matches the caller's is yours to decide; ask does not know.
+
+An MCP client needs no quoting: make its server command
+`ssh host 'cd /path/to/project && ask mcp'`, and every value travels as JSON.
+
+An agent with no route to the host lists its asks in its report or pull request text, and
+whoever reads that files them. The skill has the rules.
+
 ## Callbacks: being told when an item changes
 
 ask is pull-based: whoever waits on an item polls it. For a third party that would

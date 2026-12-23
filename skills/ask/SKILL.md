@@ -9,7 +9,7 @@ description: >
   blocking you", "file an ask", "ask request", ask-XXXX ids, or ask MCP tools;
   and whenever an agent lists follow-ups, next steps, or human-action items
   ("you'll need to", "the user should"). Each such item is an ask, not a chat
-  bullet; with no store yet, run ask init.
+  bullet; with no store yet in the user's own tree, run ask init.
 ---
 
 # ask — agent-to-human request inbox
@@ -27,7 +27,30 @@ ask is an agent-first request inbox (a Go binary + MCP server): agents file the 
 
 Run `ask help` once at the start of any session in an ask-enabled project — it carries the mechanics (flags, field names) this skill assumes. If it fails (binary not on PATH), the tool likely ships bundled: look for `bin/ask` at the plugin root (`${CLAUDE_PLUGIN_ROOT}/bin/ask`), or `find / -path '*/bin/ask' -o -path '*/bin/ask-*' 2>/dev/null`. A platform-suffixed binary is invoked by name: `ask-$(uname -s | tr 'A-Z' 'a-z')-$(uname -m | sed -e s/x86_64/amd64/ -e s/aarch64/arm64/)`. If the plugin dir is read-only, copy `bin/` somewhere writable and `chmod +x`. Only if no bundled binary exists, follow the [ask README](https://github.com/aac/ask#installation).
 
-**Storage is local-only and per-machine.** `.ask/` lives next to the working tree, is gitignored, and does not sync across machines or worktrees — the human's inbox is one machine's inbox. This is why dispatched subagents surface asks rather than filing them (§Dispatching subagents), and why `ask harvest` exists for filesystem-shared recovery.
+## Where to file: only into a store someone collects
+
+`.ask/` belongs to one working tree. It is gitignored and never syncs, and the human reads one store. **`ask new` exiting 0 means "stored here", not delivered.** A *sandbox* is any run whose working tree is not the human's: another machine, a container, a CI job, a cloud session, a linked git worktree. Take the first case that fits:
+
+1. **The human's own tree:** file. If there is no `.ask/` yet, `ask init` first.
+2. **You were given a shell route to the inbox's machine and the project's directory there:** run every `ask` verb there (recipe below).
+3. **You were told this sandbox's store is collected:** `ask new` as usual.
+4. **Any other sandbox, including when you were told nothing about collection:** do not run `ask init` or `ask new`. Put an `## Asks` section (§Dispatching subagents) in your report or pull request text. If neither will be read, treat the wall as a failure of the work and stop on it.
+
+In a sandbox, never commit `.ask/`, and don't poll its store for an answer: the human's resolve happens in the inbox's copy. If that store holds asks when the run ends, say how many in your last output, so a missed collection is visible.
+
+**Filing over a remote shell** (case 2):
+
+```sh
+# single-quote each argument for the far shell
+sq() { for a in "$@"; do printf "'%s' " "$(printf '%s\n' "$a" | sed "s/'/'\\\\''/g")"; done; }
+
+ssh host "cd /path/to/project && ask new $(sq "$title" --body "$body")"   # file; prints the id
+ssh host "cd /path/to/project && ask show ask-3c89 --json"                # read the answer
+```
+
+- **Quote every argument for the far shell**, `--verifier` and `--note` values included. ssh hands the far side one string, so an unquoted `$(...)` in a body runs there. Use `sq`, not `printf %q`: its `$'...'` output breaks in a far shell such as dash.
+- **No local fallback.** If no id comes back, the ask is not known to be filed. Retry or park the blocked work; never file into a local store instead.
+- **The directory mapping is the operator's.** Use the host and path you were given. If you have none, you are in case 4.
 
 ## When to file vs. not
 
@@ -40,7 +63,7 @@ Run `ask help` once at the start of any session in an ask-enabled project — it
 
 The framing is *who consumes the answer, and when* — not "question vs. action." A human decision that a future agent (not you) acts on is ask-shaped even though it reads like a question: "decide the architecture after travel and write it to `docs/decision.md`" is an ask, because your current iteration isn't blocked on it. Conversely, if the human isn't present to answer synchronously, file rather than lose the item in chat.
 
-Apply this to every "next steps," "open items," "follow-ups," or "you'll need to…" list before writing it to chat — recaps, wrap-ups, plan-mode blockers, mid-task walls. Items that pass the predicate go in ask, not a chat bullet (chat is ephemeral; an ask survives). If no `.ask/` store exists yet, `ask init` and file — don't fall back to a handoff doc or chat note.
+Apply this to every "next steps," "open items," "follow-ups," or "you'll need to…" list before writing it to chat — recaps, wrap-ups, plan-mode blockers, mid-task walls. Items that pass the predicate go in ask, not a chat bullet (chat is ephemeral; an ask survives). A missing `.ask/` in the human's own tree is no reason to fall back to a handoff doc or chat note: `ask init` and file. In a sandbox, §Where to file decides.
 
 Rules:
 
@@ -127,9 +150,9 @@ Prefer relative-date-free wording when filing, so corrections are rarer: write `
 
 ## Dispatching subagents (surface-via-report)
 
-"Subagent" = any dispatched, isolated run: a worktree agent, a remote dev environment (sculptor, Codespaces, Coder), a CI job. Its `.ask/` is its own — invisible to the human, who runs `ask list` elsewhere. So **subagents surface; orchestrators file.**
+"Subagent" = any dispatched, isolated run: a worktree agent, a remote dev environment (sculptor, Codespaces, Coder), a CI job. Its `.ask/` is invisible to the human (§Where to file), so by default **subagents surface; orchestrators file.**
 
-Instruct the dispatched subagent to *not* call `ask new`. Instead it ends its report with an `## Asks` section that the orchestrator (in the human's main session) parses and files:
+Instruct the dispatched subagent to *not* call `ask init` or `ask new`. Instead it ends its report with an `## Asks` section that the orchestrator (in the human's main session) parses and files:
 
 ```markdown
 ## Asks
@@ -148,7 +171,7 @@ Per entry, required: `title`, `body`. Optional: `urgency` (default `normal`), `v
 
 **Dispatch-prompt template** — include a paragraph like:
 
-> If you hit a human-action wall (an OAuth credential to set up, a service to sign into, a UI to click through, a file to place where you can't reach), **do not call `ask new`**. Surface it in an `## Asks` section at the end of your report — one entry per discrete action, required `title` and `body`, optional `urgency`/`verifier`/`blocks`. Give a future agent everything it needs to act on the resolution: URLs, file paths, env-var names, expected outcomes.
+> If you hit a human-action wall (an OAuth credential to set up, a service to sign into, a UI to click through, a file to place where you can't reach), **do not call `ask init` or `ask new`**. Surface it in an `## Asks` section at the end of your report — one entry per discrete action, required `title` and `body`, optional `urgency`/`verifier`/`blocks`. Give a future agent everything it needs to act on the resolution: URLs, file paths, env-var names, expected outcomes.
 
 **Orchestrator protocol on receiving asks** — for each entry:
 

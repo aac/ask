@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- The skill says where an agent may file: only into a store someone collects. In a sandbox
+  with no word on collection it lists its asks in the report or pull request text and does
+  not run `ask init`. The skill and the README carry a recipe for filing over ssh that
+  quotes every argument for the far shell.
 - `ask list --mentions=<ref>` finds the items that name a ref: its `tracker_ref`, an element
   of its `blocks`, or the ref as a whole token in its title or body (not adjoined by a
   letter, digit or underscore). An item never matches on its own id, and ask matches the
