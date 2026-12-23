@@ -101,7 +101,9 @@ func runHarvest(args []string) int {
 		}
 		defer source.Close()
 		sourceRoot = source.Root()
-		harvest = func() (*core.HarvestResult, error) { return core.HarvestUntrusted(target, source, *clean) }
+		harvest = func() (*core.HarvestResult, error) {
+			return core.HarvestUntrusted(target, source, *clean, reportNotImported)
+		}
 	} else {
 		source, code := openStore("harvest: source", *from)
 		if code != 0 {
@@ -125,12 +127,6 @@ func runHarvest(args []string) int {
 		return 5
 	}
 
-	for _, v := range res.VerifiersRemoved {
-		fmt.Fprintf(os.Stderr, "ask harvest: %s: verifier not imported: %s\n", v.ID, cleanText(v.Command))
-	}
-	for _, n := range res.NotImported {
-		fmt.Fprintf(os.Stderr, "ask harvest: %s: not imported: %s\n", n.ID, cleanText(strings.Join(n.Reasons, ", ")))
-	}
 	differs := make([]string, 0, len(res.Differs))
 	for _, d := range res.Differs {
 		differs = append(differs, d.ID)
@@ -174,6 +170,16 @@ func runHarvest(args []string) int {
 			len(res.Skipped), *from, strings.Join(res.Skipped, " "))
 	}
 	return 0
+}
+
+// reportNotImported names on stderr what --untrusted left out of each item.
+func reportNotImported(res *core.HarvestResult) {
+	for _, v := range res.VerifiersRemoved {
+		fmt.Fprintf(os.Stderr, "ask harvest: %s: verifier not imported: %s\n", v.ID, cleanText(v.Command))
+	}
+	for _, n := range res.NotImported {
+		fmt.Fprintf(os.Stderr, "ask harvest: %s: not imported: %s\n", n.ID, cleanText(strings.Join(n.Reasons, ", ")))
+	}
 }
 
 // sameStore reports whether a and b are one directory on disk, however

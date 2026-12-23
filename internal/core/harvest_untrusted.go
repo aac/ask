@@ -353,6 +353,11 @@ func (s *UntrustedSource) removeSource(it harvestItem) error {
 // With clean, a source item is removed with its subs file and fire record,
 // which NotImported has named, unless the source holds text that was
 // neither imported nor shown in full; such an item is under Differs.
-func HarvestUntrusted(target *FileStore, source *UntrustedSource, clean bool) (*HarvestResult, error) {
-	return harvest(target, source, clean)
+//
+// report is where the caller prints VerifiersRemoved and NotImported. It is
+// called after the last copy and before the first removal, so that what was
+// left out has been named by the time its source is gone, even if the
+// removal then fails.
+func HarvestUntrusted(target *FileStore, source *UntrustedSource, clean bool, report func(*HarvestResult)) (*HarvestResult, error) {
+	return harvest(target, source, clean, report)
 }

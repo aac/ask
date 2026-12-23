@@ -79,6 +79,22 @@ Cross-store move
                              --json; exit stays 0. A source .ask/items,
                              subs or fires that is a symlink, or is this
                              store's own, is refused (exit 5).
+  ask harvest --from <path> --untrusted
+                             The same for a source you do not trust, such
+                             as a sandbox's: only the text of open items
+                             is imported. Subscriptions and fire records
+                             are not opened, verifier and recipient arrive
+                             null, and filed_by starts with "untrusted:".
+                             Each part left out is named on stderr, and a
+                             verifier's command also under
+                             "verifiers_removed" in --json: read it before
+                             restoring it with ask update --verifier.
+                             Items not open are named as skipped and stay
+                             in the source. An item ask new would refuse,
+                             or a source file that is a symlink or a FIFO,
+                             refuses the run (exit 5). --clean keeps a
+                             source whose text was neither imported nor
+                             printed exactly.
 
 Callbacks (no transition)
   ask subscribe <id> --on <event>[,<event>] --handler <name>
@@ -663,8 +679,9 @@ Where it lives
   .ask/subs/<id>.json    an item's subscriptions. Removed with the last.
   .ask/fires/<id>.jsonl  an item's fire record: two lines per fire, a
                          started line and a result line. Mode 0600.
-  ask harvest carries both with the item. A carried fire record is the
-  source store's account of what ran; harvest does not check it.
+  ask harvest carries both with the item, or neither with --untrusted.
+  A carried fire record is the source store's account of what ran;
+  harvest does not check it.
   While a fire has no result line and started under 90 s ago, its
   handler may still be running, and harvest refuses (exit 5, the item
   named): retry once the handler has finished. An item delivered before

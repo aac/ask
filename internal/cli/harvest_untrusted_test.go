@@ -97,6 +97,30 @@ func TestHarvestUntrustedAcceptance(t *testing.T) {
 	}
 }
 
+// What was left out is named even when removing the source then fails.
+func TestHarvestUntrustedNamesBeforeItRemoves(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root removes files from a read-only directory")
+	}
+	inbox, sbx := t.TempDir(), t.TempDir()
+	harvestSeedAt(t, inbox, "01HXMAIN0000000000000000A")
+	harvestSeedAt(t, sbx, "01HXWORK0000000000000000B")
+	inDir(t, sbx)
+	if code, _, errOut := subsRun(t, "new", "t", "--verifier", "make check"); code != 0 {
+		t.Fatal(errOut)
+	}
+	items := filepath.Join(sbx, ".ask", "items")
+	if err := os.Chmod(items, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(items, 0o755) })
+	inDir(t, inbox)
+	code, _, errOut := subsRun(t, "harvest", "--from", sbx, "--untrusted", "--clean")
+	if code != 5 || !strings.Contains(errOut, "verifier not imported: make check\n") || !strings.Contains(errOut, "cleanup source") {
+		t.Errorf("exit %d, stderr %q", code, errOut)
+	}
+}
+
 // The two lists are arrays with the flag and absent without it; what the
 // source wrote reaches neither stream uncleaned; and a flag that parsing
 // did not reach is not ignored.

@@ -600,10 +600,12 @@ func (s *FileStore) removeSource(it harvestItem) error {
 //
 // An empty source returns empty lists with no error.
 func Harvest(target, source *FileStore, clean bool) (*HarvestResult, error) {
-	return harvest(target, source, clean)
+	return harvest(target, source, clean, nil)
 }
 
-func harvest(target *FileStore, source harvestSource, clean bool) (*HarvestResult, error) {
+// harvest is Harvest and HarvestUntrusted. beforeClean, when not nil, is
+// called once everything is copied and nothing is removed yet.
+func harvest(target *FileStore, source harvestSource, clean bool, beforeClean func(*HarvestResult)) (*HarvestResult, error) {
 	unlock, err := lockStores(target, source)
 	if err != nil {
 		return nil, err
@@ -752,6 +754,9 @@ func harvest(target *FileStore, source harvestSource, clean bool) (*HarvestResul
 	}
 	for _, src := range delivered {
 		res.AlreadyDelivered = append(res.AlreadyDelivered, src.id)
+	}
+	if beforeClean != nil {
+		beforeClean(res)
 	}
 	if clean {
 		keep := map[string]bool{}

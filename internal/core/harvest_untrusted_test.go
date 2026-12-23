@@ -28,7 +28,7 @@ func untrustedOpen(t *testing.T, src *FileStore) *UntrustedSource {
 
 func untrustedHarvest(t *testing.T, tgt, src *FileStore, clean bool) *HarvestResult {
 	t.Helper()
-	res, err := HarvestUntrusted(tgt, untrustedOpen(t, src), clean)
+	res, err := HarvestUntrusted(tgt, untrustedOpen(t, src), clean, nil)
 	if err != nil {
 		t.Fatalf("HarvestUntrusted(clean=%v): %v", clean, err)
 	}
@@ -250,7 +250,7 @@ func TestHarvestUntrustedAppliesTheRulesOfNew(t *testing.T) {
 				t.Fatal(err)
 			}
 			tgtBefore, srcBefore := substrayTree(t, tgt), substrayTree(t, src)
-			_, err := HarvestUntrusted(tgt, untrustedOpen(t, src), true)
+			_, err := HarvestUntrusted(tgt, untrustedOpen(t, src), true, nil)
 			if !errors.Is(err, ErrUnreadableSource) || !strings.Contains(err.Error(), rerunID+": "+tc.want) {
 				t.Errorf("%s: got %v", tc.want, err)
 			}
@@ -354,7 +354,7 @@ func TestHarvestUntrustedRefusesHostileTree(t *testing.T) {
 				u, err := OpenUntrustedSource(filepath.Dir(src.Root()))
 				if err == nil {
 					defer u.Close()
-					_, err = HarvestUntrusted(tgt, u, true)
+					_, err = HarvestUntrusted(tgt, u, true, nil)
 				}
 				done <- err
 			}()
@@ -424,7 +424,7 @@ func TestHarvestUntrustedReasonIsBounded(t *testing.T) {
 	tgt, src := untrustedStores(t)
 	rerunWrite(t, src, "items/"+rerunID+".json",
 		`{"id":"`+rerunID+`","title":"t","status":"open","urgency":"`+strings.Repeat("x", 100000)+`"}`)
-	_, err := HarvestUntrusted(tgt, untrustedOpen(t, src), false)
+	_, err := HarvestUntrusted(tgt, untrustedOpen(t, src), false, nil)
 	if !errors.Is(err, ErrUnreadableSource) || len(err.Error()) > 1000 || !strings.Contains(err.Error(), "invalid urgency") {
 		t.Errorf("got %.200v", err)
 	}
