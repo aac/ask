@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/aac/ask/internal/core"
@@ -75,9 +74,8 @@ func runHarvest(args []string) int {
 		return code
 	}
 
-	// Refuse to harvest a store into itself (EvalSymlinks-resolved equality).
-	// Same store would mean every id collides with itself; better to catch
-	// it as a misconfiguration than to surface as a thousand collisions.
+	// Refuse to harvest a store into itself. Harvest would wait out the lock
+	// timeout on the lock it already holds and blame another process.
 	if sameStore(target.Root(), source.Root()) {
 		fmt.Fprintln(os.Stderr, "ask harvest: source and target resolve to the same .ask/ store")
 		return 2
@@ -121,15 +119,16 @@ func runHarvest(args []string) int {
 	return 0
 }
 
-// sameStore reports whether a and b resolve to the same path on disk
-// (via filepath.EvalSymlinks). Used to refuse a self-harvest. Falls back
-// to lexical equality when EvalSymlinks errors so the check is best-effort
+// sameStore reports whether a and b are one directory on disk, however
+// each path spells it: through a symlink, or in another letter case on a
+// volume that folds case. Used to refuse a self-harvest. Falls back to
+// lexical equality when either cannot be read, so the check is best-effort
 // rather than failing the verb on a transient stat issue.
 func sameStore(a, b string) bool {
-	ra, errA := filepath.EvalSymlinks(a)
-	rb, errB := filepath.EvalSymlinks(b)
+	fa, errA := os.Stat(a)
+	fb, errB := os.Stat(b)
 	if errA != nil || errB != nil {
 		return a == b
 	}
-	return ra == rb
+	return os.SameFile(fa, fb)
 }

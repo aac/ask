@@ -129,6 +129,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a human's inbox.
 
 ### Fixed
+- `ask harvest --from` naming the current store in another letter case, on a volume that
+  ignores case, is refused at once (exit 2) as the same store. It waited 10 seconds and
+  blamed another process's lock.
 - `ask harvest` prints a stray source file's name without its control characters too. A name
   holding an escape sequence reached the terminal as it was in harvest's refusal.
 - An id that matches only a stray file in `.ask/items/` no longer prints that file's name raw

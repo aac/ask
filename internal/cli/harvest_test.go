@@ -109,6 +109,42 @@ func TestHarvestCLISelfHarvestExits2(t *testing.T) {
 	}
 }
 
+// TestHarvestCLISelfHarvestOtherSpelling pins act-f67cd4: the same store
+// reached through a symlink, or in another letter case where the volume
+// folds case, is refused as a self-harvest and not after a lock timeout.
+func TestHarvestCLISelfHarvestOtherSpelling(t *testing.T) {
+	old := core.LockTimeout
+	core.LockTimeout = 50 * time.Millisecond
+	t.Cleanup(func() { core.LockTimeout = old })
+
+	base := t.TempDir()
+	dir := filepath.Join(base, "project")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	harvestSeedAt(t, dir, "01HXTEST00000000000000000A")
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	inDir(t, dir)
+	refused := func(t *testing.T, from string) {
+		t.Helper()
+		code, _, stderr := subsRun(t, "harvest", "--from", from)
+		if code != 2 || !strings.Contains(stderr, "same .ask/ store") {
+			t.Errorf("harvest --from %s: exit %d, stderr %q; want 2 and the same-store message", from, code, stderr)
+		}
+	}
+	t.Run("symlink", func(t *testing.T) { refused(t, link) })
+	t.Run("letter case", func(t *testing.T) {
+		upper := filepath.Join(base, "PROJECT")
+		if _, err := os.Stat(upper); err != nil {
+			t.Skip("this volume is case-sensitive")
+		}
+		refused(t, upper)
+	})
+}
+
 // TestHarvestCLICollisionExits5 verifies the pre-flight collision check
 // surfaces as exit 5 and leaves both stores untouched.
 func TestHarvestCLICollisionExits5(t *testing.T) {
