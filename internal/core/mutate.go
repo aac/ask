@@ -109,11 +109,18 @@ func (s *FileStore) mutateLocked(idOrPrefix string, now time.Time, fn func(it *I
 	return &Change{Item: it, From: from, Changed: true, Fires: s.recordFires(it, from, now)}, nil
 }
 
+// lockable is a store lockStores can lock: a FileStore, or the
+// UntrustedSource of a harvest.
+type lockable interface {
+	Root() string
+	Lock() (*StoreLock, error)
+}
+
 // lockStores takes the locks of two distinct stores in path order, so two
 // processes that each need both can never hold one apiece. The returned
 // function releases both.
-func lockStores(a, b *FileStore) (func(), error) {
-	if a.root == b.root {
+func lockStores(a, b lockable) (func(), error) {
+	if a.Root() == b.Root() {
 		l, err := a.Lock()
 		if err != nil {
 			return nil, err
@@ -121,7 +128,7 @@ func lockStores(a, b *FileStore) (func(), error) {
 		return l.Unlock, nil
 	}
 	first, second := a, b
-	if second.root < first.root {
+	if second.Root() < first.Root() {
 		first, second = second, first
 	}
 	l1, err := first.Lock()

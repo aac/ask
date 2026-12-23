@@ -67,9 +67,9 @@ const (
 	maxTextLen            = 16384
 	maxFiledByLen         = 256
 	maxTrackerRefLen      = 256
-	maxVerifierCommandLen = 4096
-	maxLinkLabelLen       = 120
-	maxLinkURLLen         = 2048
+	maxVerifierCommandLen = core.MaxVerifierCommandLen
+	maxLinkLabelLen       = core.MaxLinkLabelLen
+	maxLinkURLLen         = core.MaxLinkURLLen
 )
 
 // The other advertised constraints — maxItems, minLength, minimum /
@@ -125,7 +125,7 @@ func tools() []toolDescriptor {
 					},
 					"links": map[string]any{
 						"type":     "array",
-						"maxItems": 32,
+						"maxItems": core.MaxLinks,
 						"items": map[string]any{
 							"type":                 "object",
 							"required":             []string{"label", "url"},

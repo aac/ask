@@ -168,14 +168,35 @@ type HarvestResult struct {
 	AlreadyDelivered []string
 	// Differs holds those of AlreadyDelivered whose source copy is not
 	// accounted for by the target. Their source files are never removed.
+	// HarvestUntrusted can name an item of Harvested here too: one whose
+	// source holds text that was neither imported nor shown in full.
 	Differs []HarvestDiff
 	// Cleaned reports whether the source-side delete pass ran. It covers
 	// Harvested and AlreadyDelivered, less Differs.
 	Cleaned bool
+
+	// The rest is filled by HarvestUntrusted alone.
+
+	// Skipped holds the source ids that are not open. Nothing was written
+	// for them and their source files are never removed.
+	Skipped []string
+	// VerifiersRemoved holds the verifier of every other source item that
+	// has one, on every run, so that the run that deletes the source has
+	// named what is lost with it.
+	VerifiersRemoved []RemovedVerifier
+	// NotImported names what else those items have that was left out.
+	NotImported []HarvestDiff
 }
 
-// HarvestDiff is one already-delivered item whose source copy was kept,
-// with what the target's copy does not account for.
+// RemovedVerifier is a verifier command that was not imported, as text
+// that is safe to print (see shownText).
+type RemovedVerifier struct {
+	ID      string `json:"id"`
+	Command string `json:"command"`
+}
+
+// HarvestDiff is one item whose source copy was kept, with what the
+// target's copy does not account for.
 type HarvestDiff struct {
 	ID      string
 	Reasons []string
@@ -190,13 +211,60 @@ type harvestItem struct {
 	// has none, never nil for a record that exists, even an empty one.
 	fires   []byte
 	running []string // fires whose handler may still be running
+
+	// Set for an item of an UntrustedSource only; item is then what is
+	// imported, not what the source holds.
+	untrusted   bool
+	skip        bool             // not open: not imported and not removed
+	verifier    *RemovedVerifier // left out
+	notImported []string         // what else was left out
+	unshown     []string         // left out, and not shown in full by the two above
+	files       []string         // the source files --clean removes, in order
+}
+
+// harvestSource is the store a harvest reads: a FileStore whose content is
+// taken as it is, or an UntrustedSource.
+type harvestSource interface {
+	lockable
+	// lstat is os.Lstat of a path inside the store's directory.
+	lstat(name string) (os.FileInfo, error)
+	ListIDs() ([]string, error)
+	// readSource reads one item and what comes with it, for validation.
+	readSource(id string, now time.Time) (harvestItem, error)
+	removeSource(it harvestItem) error
+}
+
+func (s *FileStore) lstat(name string) (os.FileInfo, error) {
+	return os.Lstat(filepath.Join(s.root, name))
+}
+
+// readSource reads the item with its subscriptions and fire record.
+func (s *FileStore) readSource(id string, now time.Time) (harvestItem, error) {
+	it, err := s.Load(id)
+	if err != nil {
+		return harvestItem{}, err
+	}
+	f, err := s.LoadSubs(id)
+	if err != nil {
+		return harvestItem{}, err
+	}
+	record, hasRecord, err := s.readFiresFile(id)
+	if err != nil {
+		return harvestItem{}, err
+	}
+	src := harvestItem{id: id, item: it, subs: f}
+	if hasRecord {
+		src.fires, _ = fireRecordLines(record)
+		src.running = runningFires(id, src.fires, now)
+	}
+	return src, nil
 }
 
 // checkHarvestDirs refuses, with ErrSharedDirs, a source whose files may
 // belong to the target (or to anyone else): each of its three directories
 // must be a real one, and none may be the same directory as any of the
 // target's, however either path leads there. A missing directory is fine.
-func checkHarvestDirs(target, source *FileStore) error {
+func checkHarvestDirs(target *FileStore, source harvestSource) error {
 	subdirs := []string{itemsSubdir, subsSubdir, firesSubdir}
 	tgtDirs := map[string]os.FileInfo{}
 	for _, d := range subdirs {
@@ -213,7 +281,7 @@ func checkHarvestDirs(target, source *FileStore) error {
 	}
 	var problems []string
 	for _, d := range subdirs {
-		fi, err := os.Lstat(filepath.Join(source.root, d))
+		fi, err := source.lstat(d)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -252,7 +320,16 @@ func checkHarvestDirs(target, source *FileStore) error {
 // symlink may lead to the very source file in question. A fire that may
 // still be running will write its result into the source store, so its
 // record stays.
+//
+// Of an untrusted source, what is compared is what was or would have been
+// imported. The verifier and the recipient never are, so what the target
+// holds there, a verifier someone read and restored for one, is its own.
 func deliveredDiff(target *FileStore, src harvestItem, tgt *Item) []string {
+	if src.untrusted {
+		t := *tgt
+		t.Verifier, t.Recipient = nil, nil
+		tgt = &t
+	}
 	reasons := itemDiff(src.item, tgt)
 	if target.isSymlink(itemsSubdir, src.id+".json") {
 		reasons = append(reasons, "the target's item file is a symlink")
@@ -523,6 +600,10 @@ func (s *FileStore) removeSource(it harvestItem) error {
 //
 // An empty source returns empty lists with no error.
 func Harvest(target, source *FileStore, clean bool) (*HarvestResult, error) {
+	return harvest(target, source, clean)
+}
+
+func harvest(target *FileStore, source harvestSource, clean bool) (*HarvestResult, error) {
 	unlock, err := lockStores(target, source)
 	if err != nil {
 		return nil, err
@@ -554,7 +635,10 @@ func Harvest(target, source *FileStore, clean bool) (*HarvestResult, error) {
 	// (act-f80d7a). Every problem is reported, not just the first
 	// (act-16ad85).
 	var fresh, delivered []harvestItem // not in the target yet; there already
-	differs := []HarvestDiff{}
+	res := &HarvestResult{
+		Harvested: []string{}, AlreadyDelivered: []string{}, Differs: []HarvestDiff{}, Cleaned: clean,
+		Skipped: []string{}, VerifiersRemoved: []RemovedVerifier{}, NotImported: []HarvestDiff{},
+	}
 	var collisions []string
 	var unreadable, unreadableTgt unreadableItems
 	now := harvestNow()
@@ -566,28 +650,26 @@ func Harvest(target, source *FileStore, clean bool) (*HarvestResult, error) {
 				"%w: stray file in .ask/items/ not named for an id: %s.json", ErrInvalidID, id))
 			continue
 		}
-		it, err := source.Load(id)
+		src, err := source.readSource(id, now)
 		if err != nil {
 			unreadable = append(unreadable, fmt.Errorf("%s: %w", id, err))
 			continue
 		}
-		f, err := source.LoadSubs(id)
-		if err != nil {
-			unreadable = append(unreadable, fmt.Errorf("%s: %w", id, err))
+		if src.skip {
+			res.Skipped = append(res.Skipped, id)
 			continue
 		}
-		record, hasRecord, err := source.readFiresFile(id)
-		if err != nil {
-			unreadable = append(unreadable, fmt.Errorf("%s: %w", id, err))
-			continue
+		if src.verifier != nil {
+			res.VerifiersRemoved = append(res.VerifiersRemoved, *src.verifier)
 		}
-		src := harvestItem{id: id, item: it, subs: f}
-		if hasRecord {
-			src.fires, _ = fireRecordLines(record)
-			src.running = runningFires(id, src.fires, now)
+		if len(src.notImported) > 0 {
+			res.NotImported = append(res.NotImported, HarvestDiff{ID: id, Reasons: src.notImported})
 		}
 		if _, held := tgtSet[id]; !held {
 			fresh = append(fresh, src)
+			if len(src.unshown) > 0 {
+				res.Differs = append(res.Differs, HarvestDiff{ID: id, Reasons: src.unshown})
+			}
 			continue
 		}
 		tgt, err := target.Load(id)
@@ -595,13 +677,13 @@ func Harvest(target, source *FileStore, clean bool) (*HarvestResult, error) {
 			unreadableTgt = append(unreadableTgt, fmt.Errorf("%s: %w", id, err))
 			continue
 		}
-		if !tgt.CreatedAt.Equal(it.CreatedAt) {
+		if !tgt.CreatedAt.Equal(src.item.CreatedAt) {
 			collisions = append(collisions, id)
 			continue
 		}
 		delivered = append(delivered, src)
-		if reasons := deliveredDiff(target, src, tgt); len(reasons) > 0 {
-			differs = append(differs, HarvestDiff{ID: id, Reasons: reasons})
+		if reasons := append(deliveredDiff(target, src, tgt), src.unshown...); len(reasons) > 0 {
+			res.Differs = append(res.Differs, HarvestDiff{ID: id, Reasons: reasons})
 		}
 	}
 
@@ -662,26 +744,24 @@ func Harvest(target, source *FileStore, clean bool) (*HarvestResult, error) {
 		return nil, refusal
 	}
 
-	res := &HarvestResult{Harvested: []string{}, AlreadyDelivered: []string{}, Differs: differs, Cleaned: clean}
 	for _, src := range fresh {
 		if err := target.deliver(src); err != nil {
 			return nil, err
 		}
 		res.Harvested = append(res.Harvested, src.id)
 	}
-	keep := map[string]bool{}
-	for _, d := range differs {
-		keep[d.ID] = true
-	}
-	removable := fresh
 	for _, src := range delivered {
 		res.AlreadyDelivered = append(res.AlreadyDelivered, src.id)
-		if !keep[src.id] {
-			removable = append(removable, src)
-		}
 	}
 	if clean {
-		for _, src := range removable {
+		keep := map[string]bool{}
+		for _, d := range res.Differs {
+			keep[d.ID] = true
+		}
+		for _, src := range append(fresh, delivered...) {
+			if keep[src.id] {
+				continue
+			}
 			if err := source.removeSource(src); err != nil {
 				return nil, err
 			}

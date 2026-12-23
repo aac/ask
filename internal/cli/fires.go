@@ -12,7 +12,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/aac/ask/internal/core"
@@ -197,27 +196,9 @@ func fireAge(d time.Duration) string {
 	return fmt.Sprintf("%d d", int(d/(24*time.Hour)))
 }
 
-// cleanText replaces every character of s that is not printable with a
-// space. That takes out control characters and escape sequences, and also
-// the invisible ones that would reorder or hide the text around them
-// (direction overrides, zero-width spaces, line and paragraph separators).
-// It is for text read from a file in the store on its way to a terminal.
-func cleanText(s string) string {
-	return strings.Map(printableRune, s)
-}
-
-// printableRune is r, or a space when r is not printable. The zero-width
-// joiner and non-joiner are kept: they move and hide nothing, and joined
-// emoji and several scripts (Persian, Hindi) are misspelled without them.
-func printableRune(r rune) rune {
-	switch {
-	case r == '\u200c' || r == '\u200d':
-		return r
-	case !unicode.IsPrint(r) || r == utf8.RuneError:
-		return ' '
-	}
-	return r
-}
+// cleanText is core.CleanText, for text read from a file in the store on
+// its way to a terminal.
+func cleanText(s string) string { return core.CleanText(s) }
 
 // oneLine makes a string read from a fire record or a subs file safe to
 // put inside a line of text: cleanText, and anything past 200 bytes is
@@ -246,6 +227,6 @@ func printable(s string) string {
 		if r == '\n' || r == '\t' {
 			return r
 		}
-		return printableRune(r)
+		return core.PrintableRune(r)
 	}, s)
 }

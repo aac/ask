@@ -48,6 +48,12 @@ func (s *FileStore) Lock() (*StoreLock, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", path, err)
 	}
+	return lockOpened(f, path)
+}
+
+// lockOpened takes the lock on an open lock file, waiting as Lock states.
+// It owns f: on failure the file is closed.
+func lockOpened(f *os.File, path string) (*StoreLock, error) {
 	timeout := LockTimeout
 	deadline := time.Now().Add(timeout)
 	for {

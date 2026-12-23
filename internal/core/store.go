@@ -266,6 +266,12 @@ func (s *FileStore) Load(id string) (*Item, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read item %s: %w", id, err)
 	}
+	return decodeItem(id, b)
+}
+
+// decodeItem reads the bytes of the item file <id>.json, by the rules Load
+// states.
+func decodeItem(id string, b []byte) (*Item, error) {
 	var it Item
 	if err := json.Unmarshal(b, &it); err != nil {
 		// A well-formed item from a different schema is not "corrupt";
@@ -296,6 +302,12 @@ func (s *FileStore) ListIDs() ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read items dir: %w", err)
 	}
+	return itemFileIDs(entries), nil
+}
+
+// itemFileIDs returns the name stem of every item file among the entries
+// of an items directory.
+func itemFileIDs(entries []os.DirEntry) []string {
 	ids := make([]string, 0, len(entries))
 	for _, e := range entries {
 		// Skips directories, non-.json entries, and .tmp leftovers from an
@@ -305,7 +317,7 @@ func (s *FileStore) ListIDs() ([]string, error) {
 		}
 		ids = append(ids, strings.TrimSuffix(e.Name(), ".json"))
 	}
-	return ids, nil
+	return ids
 }
 
 // SkippedItem names one item file List could not read, and why. Err is the

@@ -114,6 +114,39 @@ func ValidateTitle(title string) (string, bool) {
 // `agent:<name>`, URLs, ULIDs) without inviting body-sized payloads.
 const MaxRefLen = 1024
 
+// Limits on an item's links and on a verifier command (spec §1.1, §1.2).
+// The MCP tool schemas advertise the same constants.
+const (
+	MaxLinks              = 32
+	MaxLinkLabelLen       = 120
+	MaxLinkURLLen         = 2048
+	MaxVerifierCommandLen = 4096
+)
+
+// ValidateLinks enforces the spec §1.1 limits on an item's links: at most
+// MaxLinks, each with a label of 1..MaxLinkLabelLen and a url of
+// 1..MaxLinkURLLen characters. A URL is not checked beyond that. Returns
+// (errorMessage, false) on the first failure, shaped like ValidateRef's.
+func ValidateLinks(links []Link) (string, bool) {
+	if len(links) > MaxLinks {
+		return fmt.Sprintf("links exceeds %d items (got %d)", MaxLinks, len(links)), false
+	}
+	for i, l := range links {
+		for _, f := range []struct {
+			name, value string
+			max         int
+		}{{"label", l.Label, MaxLinkLabelLen}, {"url", l.URL, MaxLinkURLLen}} {
+			if f.value == "" {
+				return fmt.Sprintf("links[%d].%s must not be empty", i, f.name), false
+			}
+			if n := utf8.RuneCountInString(f.value); n > f.max {
+				return fmt.Sprintf("links[%d].%s exceeds %d characters (got %d)", i, f.name, f.max, n), false
+			}
+		}
+	}
+	return "", true
+}
+
 // ValidateRef enforces the one rule set a `recipient` value and a single
 // `blocks` ref share: non-empty after a whitespace trim, and at most
 // MaxRefLen characters. Characters are Unicode code points, not bytes,
