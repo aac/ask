@@ -85,7 +85,8 @@ func runHarvest(args []string) int {
 
 	res, err := core.Harvest(target, source, *clean)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ask harvest: %v\n", err)
+		// The message can name stray files in either store's .ask/items/.
+		fmt.Fprintf(os.Stderr, "ask harvest: %s\n", cleanText(err.Error()))
 		return 5
 	}
 
@@ -93,7 +94,7 @@ func runHarvest(args []string) int {
 	for _, d := range res.Differs {
 		differs = append(differs, d.ID)
 		fmt.Fprintf(os.Stderr, "ask harvest: %s was delivered before and its source copy differs (%s); nothing copied, source files kept\n",
-			d.ID, strings.Join(d.Reasons, ", "))
+			d.ID, cleanText(strings.Join(d.Reasons, ", ")))
 	}
 
 	if *asJSON {

@@ -28,7 +28,8 @@ func openStore(verb, root string) (*core.FileStore, int) {
 	if err == nil {
 		return store, 0
 	}
-	fmt.Fprintf(os.Stderr, "ask %s: %v\n", verb, err)
+	// The message can hold a store's path and text out of its config.json.
+	fmt.Fprintf(os.Stderr, "ask %s: %s\n", verb, cleanText(err.Error()))
 	return nil, storeErrExit(err)
 }
 
