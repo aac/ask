@@ -114,18 +114,23 @@ func runShow(args []string) int {
 	// Human-readable detail block. Optional fields (body, verifier,
 	// verification_output, resolution_note, links, timestamps) are only
 	// printed when set so the output is dense for the common case.
+	//
+	// Item text is printed through cleanText, or printable where the value
+	// may run over several lines (spec §1.5). Not oneLine: it cuts at 200
+	// bytes, and item text is shown whole. The id, urgency and status were
+	// validated when the item was loaded.
 	fmt.Printf("ID:       %s\n", it.ID)
-	fmt.Printf("Title:    %s\n", it.Title)
+	fmt.Printf("Title:    %s\n", cleanText(it.Title))
 	fmt.Printf("Status:   %s\n", it.Status)
 	fmt.Printf("Urgency:  %s\n", it.Urgency)
 	if it.FiledBy != nil && *it.FiledBy != "" {
-		fmt.Printf("FiledBy:  %s\n", *it.FiledBy)
+		fmt.Printf("FiledBy:  %s\n", cleanText(*it.FiledBy))
 	}
 	if it.Recipient != nil && *it.Recipient != "" {
-		fmt.Printf("To:       %s\n", *it.Recipient)
+		fmt.Printf("To:       %s\n", cleanText(*it.Recipient))
 	}
 	if it.TrackerRef != nil && *it.TrackerRef != "" {
-		fmt.Printf("Tracker:  %s\n", *it.TrackerRef)
+		fmt.Printf("Tracker:  %s\n", cleanText(*it.TrackerRef))
 	}
 	fmt.Printf("Created:  %s\n", it.CreatedAt.Format("2006-01-02T15:04:05Z07:00"))
 	if it.ResolvedAt != nil {
@@ -138,29 +143,29 @@ func runShow(args []string) int {
 		fmt.Printf("Closed:   %s\n", it.ClosedAt.Format("2006-01-02T15:04:05Z07:00"))
 	}
 	if it.Body != "" {
-		fmt.Printf("\n%s\n", it.Body)
+		fmt.Printf("\n%s\n", printable(it.Body))
 	}
 	if it.Verifier != nil {
 		fmt.Printf("\nVerifier: %s (%s, timeout=%ds)\n",
-			it.Verifier.Command, it.Verifier.Type, it.Verifier.TimeoutSeconds)
+			printable(it.Verifier.Command), cleanText(string(it.Verifier.Type)), it.Verifier.TimeoutSeconds)
 	}
 	if len(it.Links) > 0 {
 		fmt.Println("\nLinks:")
 		for _, l := range it.Links {
-			fmt.Printf("  - %s: %s\n", l.Label, l.URL)
+			fmt.Printf("  - %s: %s\n", cleanText(l.Label), cleanText(l.URL))
 		}
 	}
 	if len(it.Blocks) > 0 {
 		fmt.Println("\nBlocks:")
 		for _, b := range it.Blocks {
-			fmt.Printf("  - %s\n", b)
+			fmt.Printf("  - %s\n", cleanText(b))
 		}
 	}
 	if it.VerificationOutput != nil && *it.VerificationOutput != "" {
-		fmt.Printf("\nLast verification output:\n%s\n", *it.VerificationOutput)
+		fmt.Printf("\nLast verification output:\n%s\n", printable(*it.VerificationOutput))
 	}
 	if it.ResolutionNote != nil && *it.ResolutionNote != "" {
-		fmt.Printf("\nResolution note: %s\n", *it.ResolutionNote)
+		fmt.Printf("\nResolution note: %s\n", printable(*it.ResolutionNote))
 	}
 	if len(subs.Subscriptions) > 0 {
 		fmt.Println("\nSubscriptions:")

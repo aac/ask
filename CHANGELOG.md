@@ -115,6 +115,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a human's inbox.
 
 ### Fixed
+- `ask list` and `ask show` no longer print an item's control characters to the terminal. An
+  escape sequence in a title, body or any other text field was written out as stored, so an
+  item could clear or rewrite the reader's screen, and a newline in a hand-written title
+  forged a row in `ask list`. Each non-printable character now prints as a space. Fields
+  that may run over several lines (body, verifier command, verification output, resolution
+  note) keep their newlines and tabs. Stored items, `--json` and MCP output are unchanged.
+  Joined emoji, and scripts that use zero-width joiners, print intact, now also in
+  `ask fires`.
 - `ask harvest` no longer splits a fire whose handler is still running. The runner takes no
   lock, so a harvest while a handler ran copied the fire's `started` line alone, and the
   `result` line landed in the source store afterwards (with `--clean`, re-creating

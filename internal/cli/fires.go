@@ -199,16 +199,23 @@ func fireAge(d time.Duration) string {
 // cleanText replaces every character of s that is not printable with a
 // space. That takes out control characters and escape sequences, and also
 // the invisible ones that would reorder or hide the text around them
-// (direction overrides, zero-width characters, line and paragraph
-// separators). It is for text read from a file in the store on its way to
-// a terminal.
+// (direction overrides, zero-width spaces, line and paragraph separators).
+// It is for text read from a file in the store on its way to a terminal.
 func cleanText(s string) string {
-	return strings.Map(func(r rune) rune {
-		if !unicode.IsPrint(r) || r == utf8.RuneError {
-			return ' '
-		}
+	return strings.Map(printableRune, s)
+}
+
+// printableRune is r, or a space when r is not printable. The zero-width
+// joiner and non-joiner are kept: they move and hide nothing, and joined
+// emoji and several scripts (Persian, Hindi) are misspelled without them.
+func printableRune(r rune) rune {
+	switch {
+	case r == '\u200c' || r == '\u200d':
 		return r
-	}, s)
+	case !unicode.IsPrint(r) || r == utf8.RuneError:
+		return ' '
+	}
+	return r
 }
 
 // oneLine makes a string read from a fire record or a subs file safe to
@@ -228,19 +235,16 @@ func oneLine(s string) string {
 	return strings.TrimSpace(s)
 }
 
-// printable is a handler's stored output as `ask fires` prints it: line
-// breaks and tabs kept, every other character that is not printable
-// replaced as in oneLine, so stored output cannot drive, reorder or hide
-// what is on the terminal it is read on. --json carries the output as
-// stored.
+// printable is stored text of more than one line as it is printed (a
+// handler's output, an item's body): line breaks and tabs kept, every other
+// character that is not printable replaced as in cleanText, so stored text
+// cannot drive, reorder or hide what is on the terminal it is read on.
+// --json carries the text as stored.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		switch {
-		case r == '\n' || r == '\t':
+		if r == '\n' || r == '\t' {
 			return r
-		case !unicode.IsPrint(r) || r == utf8.RuneError:
-			return ' '
 		}
-		return r
+		return printableRune(r)
 	}, s)
 }

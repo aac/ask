@@ -181,6 +181,8 @@ A JSON array of Item objects, in the order rendered by the human view (§3). Emp
 
 A single Item object. If the id is not found, no JSON is emitted; exit code 3 with a stderr message (§2). The object is the item alone: subscriptions and fires are not part of it, and `ask show --json` reads neither `subs/` nor `fires/`. The text form of `ask show` adds a `Subscriptions:` section for an item that has any (§14.6).
 
+The text form replaces each non-printable character of an item's text with a space: control characters and escape sequences, and the invisible ones that reorder or hide text. The zero-width joiner and non-joiner are kept, since emoji and some scripts are written with them. `body`, `verifier.command`, `verification_output` and `resolution_note` may run over several lines and keep their newlines and tabs; in every other field a newline or tab is replaced too. Nothing is truncated. The stored item, `--json` and the MCP tools carry the text unchanged.
+
 ### 1.6 `ask new`
 
 - Without `--json`: prints the id followed by `\n` to stdout (e.g. `ask-3c89\n`). Nothing else on stdout.
@@ -300,7 +302,7 @@ Where:
 - `<urgency>` is the literal word, lowercased, left-padded to 7 chars (`blocker`/`normal `/`fyi    `).
 - `<status>` is the literal word, lowercased, left-padded to 8 chars.
 - `<verifier-marker>` is `V` if the item has a verifier attached, ` ` (single space) otherwise.
-- `<title>` is the raw title; never truncated. (Agents reading the output should treat the line as `\t`-delimited.)
+- `<title>` is the title, never truncated, with each non-printable character replaced by a space (§1.5), newlines and tabs included, so one item is always one row of five columns. `--json` carries the title as stored. (Agents reading the output should treat the line as `\t`-delimited.)
 
 Empty results: no output on stdout, exit code 0.
 
@@ -988,7 +990,7 @@ missed: <event> at <time> by a build that does not fire; not retried
 
 `missed` is §14.8. A `missed` line is also listed, in time order with the fires, when a subscription has fires as well. If the fire record cannot be read, each subscription gets `fire record unreadable: <reason>` in place of these lines and `show` still exits 0.
 
-`<time>` is the transition time, RFC 3339 UTC to the second. The durations and `<age>` (`12 s`, `4 min`, `3 h`, `9 d`) are the only relative figures. `ask show` never prints a handler's output; that is `ask fires`. Everything either verb prints as text from a subs file or a fire record has its non-printable characters replaced by spaces (control characters and escape sequences, and the invisible ones that reorder or hide text), so a stored value cannot forge a line or drive the terminal it is read on. `--json` carries values as stored.
+`<time>` is the transition time, RFC 3339 UTC to the second. The durations and `<age>` (`12 s`, `4 min`, `3 h`, `9 d`) are the only relative figures. `ask show` never prints a handler's output; that is `ask fires`. Everything either verb prints as text from a subs file or a fire record has its non-printable characters replaced by spaces (control characters and escape sequences, and the invisible ones that reorder or hide text; the zero-width joiner and non-joiner are kept, §1.5), so a stored value cannot forge a line or drive the terminal it is read on. `--json` carries values as stored.
 
 ### 14.7 `ask harvest`
 

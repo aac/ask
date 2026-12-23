@@ -124,7 +124,7 @@ func runList(args []string) int {
 		return 5
 	}
 	for _, sk := range skipped {
-		fmt.Fprintf(os.Stderr, "ask list: %s\n", sk)
+		fmt.Fprintf(os.Stderr, "ask list: %s\n", cleanText(sk.String()))
 	}
 	if len(skipped) > 0 && len(items) == 0 {
 		// Spec §7.2: every item file was unreadable. Nothing on stdout —
@@ -170,7 +170,8 @@ func runList(args []string) int {
 	// Spec §3.3: tab-separated columns, no header row.
 	//   <id>\t<urgency>\t<status>\t<verifier-marker>\t<title>
 	// urgency left-padded to 7, status left-padded to 8, verifier-marker is
-	// "V" if a verifier is attached, single space otherwise.
+	// "V" if a verifier is attached, single space otherwise. cleanText keeps
+	// a hand-written title with a newline or tab from forging a row or column.
 	for _, it := range filtered {
 		marker := " "
 		if it.Verifier != nil {
@@ -181,7 +182,7 @@ func runList(args []string) int {
 			string(it.Urgency),
 			string(it.Status),
 			marker,
-			it.Title,
+			cleanText(it.Title),
 		)
 	}
 	return strictlistExit(*strict, len(skipped))
