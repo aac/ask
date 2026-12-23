@@ -124,10 +124,10 @@ STEP="2: ask new --blocks $SCRATCH_ACT_ID --urgency blocker"
 SCRATCH_ASK_ID=$(ask new "smoke: scratch ask" \
     --urgency blocker \
     --blocks "$SCRATCH_ACT_ID" \
-    --body "scratch ask used by smoke-external-dep.sh; safe to delete" 2>&1) \
+    --body "scratch ask used by smoke-external-dep.sh; safe to delete") \
     || fail "ask new exited nonzero: $SCRATCH_ASK_ID"
 
-# Output is just the id on stdout.
+# Output is just the id on stdout; stderr carries the act dep add hint.
 SCRATCH_ASK_ID=$(printf '%s' "$SCRATCH_ASK_ID" | tr -d '[:space:]')
 [[ "$SCRATCH_ASK_ID" == ask-* ]] || fail "ask new returned unexpected id: '$SCRATCH_ASK_ID'"
 ok "created $SCRATCH_ASK_ID"
