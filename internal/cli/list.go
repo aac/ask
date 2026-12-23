@@ -67,6 +67,9 @@ func runList(args []string) int {
 			"ask list [flags]",
 			"List items in this project. Defaults to hiding closed items.")
 	}
+	if refuseExtraArgs(fs, args, 0) {
+		return 2
+	}
 
 	// Spec §3.4: --all is mutually exclusive with --status. We treat any
 	// explicit --status as overriding the default filter, so --all is only

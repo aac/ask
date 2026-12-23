@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"strings"
 	"time"
 
 	"github.com/aac/ask/internal/core"
@@ -26,53 +25,17 @@ func runResolve(args []string) int {
 	fs.Usage = noUsage
 	note := fs.String("note", "", "Optional context recorded as resolution_note")
 	asJSON := fs.Bool("json", false, "Emit the post-transition Item as JSON on stdout")
-	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(fs, args)); err != nil {
 		return handleParseErr(err, fs, "resolve",
 			"ask resolve <id> [flags]",
 			"Mark an item resolved (open → resolved). Typically called after a human completes the request.")
 	}
+	if refuseExtraArgs(fs, args, 1) {
+		return 2
+	}
 	return mutate("resolve", fs.Args(), *asJSON, func(it *core.Item, now time.Time) error {
 		return core.Resolve(it, *note, now)
 	})
-}
-
-// reorderFlagsFirst lets users invoke commands in either order:
-//
-//	ask resolve <id> --note "x"
-//	ask resolve --note "x" <id>
-//
-// Go's stdlib flag package stops parsing flags at the first positional, so
-// to support the brief's example syntax (`ask resolve ask-3c89 --note ...`)
-// we shuffle flag args (anything starting with `-` plus their value when a
-// `--flag=value` form isn't used) to the front. Stops at a literal `--`,
-// which is preserved verbatim along with everything after it.
-func reorderFlagsFirst(args []string) []string {
-	flags := make([]string, 0, len(args))
-	positional := make([]string, 0, len(args))
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		if a == "--" {
-			// Treat `--` and the rest as positional; flag.Parse handles it.
-			positional = append(positional, args[i:]...)
-			break
-		}
-		if len(a) >= 2 && a[0] == '-' {
-			flags = append(flags, a)
-			// If the flag isn't in `--name=value` form and a value-bearing
-			// token follows (i.e. not another flag), greedily consume it.
-			// This isn't perfect for boolean flags whose next token starts
-			// with `-` (rare in our surface), but it covers --note/--reason
-			// cleanly. A bare `-` is the conventional stdin sentinel
-			// (`--body-file -`), never a flag, so it counts as a value.
-			if !strings.Contains(a, "=") && i+1 < len(args) && (len(args[i+1]) == 0 || args[i+1] == "-" || args[i+1][0] != '-') {
-				flags = append(flags, args[i+1])
-				i++
-			}
-			continue
-		}
-		positional = append(positional, a)
-	}
-	return append(flags, positional...)
 }
 
 // mutate is the shared helper for resolve/reopen/close. It requires a

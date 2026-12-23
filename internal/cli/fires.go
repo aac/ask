@@ -36,15 +36,14 @@ func runFires(args []string) int {
 	fs.SetOutput(io.Discard)
 	fs.Usage = noUsage
 	asJSON := fs.Bool("json", false, "Emit the fires as a JSON array on stdout")
-	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(fs, args)); err != nil {
 		return handleParseErr(err, fs, "fires",
 			"ask fires [<id-or-prefix>] [flags]",
 			"Show what the handlers of an item's subscriptions did, one block per\n"+
 				"fire, oldest first, with the output each handler printed. Without an\n"+
 				"id, every fire in the store.")
 	}
-	if fs.NArg() > 1 {
-		fmt.Fprintln(os.Stderr, "ask fires: at most one id")
+	if refuseExtraArgs(fs, args, 1) {
 		return 2
 	}
 

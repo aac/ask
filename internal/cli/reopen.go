@@ -22,10 +22,13 @@ func runReopen(args []string) int {
 	fs.Usage = noUsage
 	reason := fs.String("reason", "", "Captured verifier output or cause")
 	asJSON := fs.Bool("json", false, "Emit the post-transition Item as JSON on stdout")
-	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(fs, args)); err != nil {
 		return handleParseErr(err, fs, "reopen",
 			"ask reopen <id> [flags]",
 			"Reopen a resolved item (resolved → open). --reason captures the failure detail.")
+	}
+	if refuseExtraArgs(fs, args, 1) {
+		return 2
 	}
 	return mutate("reopen", fs.Args(), *asJSON, func(it *core.Item, now time.Time) error {
 		return core.Reopen(it, *reason, now)

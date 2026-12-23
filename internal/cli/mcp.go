@@ -29,6 +29,9 @@ func runMCP(args []string) int {
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	if refuseExtraArgs(fs, args, 0) {
+		return 2
+	}
 
 	if *workdir != "" {
 		if err := os.Chdir(*workdir); err != nil {

@@ -101,8 +101,8 @@ func TestHarvestCLIRefusesArguments(t *testing.T) {
 		args []string
 		want string
 	}{
-		{[]string{"--from", src, "--clean", "true", "--json"}, `"true"`},
-		{[]string{"--clean", "true", "--from", src}, `"true"`},
+		{[]string{"--from", src, "--clean", "true", "--json"}, `"true" (write --clean=true)`},
+		{[]string{"--clean", "true", "--from", src}, `"true" (write --clean=true)`},
 		{[]string{"stray", "--from", src}, `"stray"`},
 		{[]string{"--from", src, "--", "--json"}, `"--json"`},
 		{[]string{"--from", src, "--clean", ""}, `""`},

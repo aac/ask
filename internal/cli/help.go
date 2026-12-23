@@ -40,6 +40,10 @@ func runHelp(args []string) int {
 		fmt.Print(topLevelHelp)
 		return 0
 	}
+	if len(args) > 1 {
+		printUnexpectedArg("help", args[1], "")
+		return 2
+	}
 	topic := args[0]
 	body, ok := helpTopics[topic]
 	if !ok {

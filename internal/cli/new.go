@@ -27,7 +27,7 @@ func runNew(args []string) int {
 	var blocks stringSliceFlag
 	fs.Var(&blocks, "blocks", "Forward edge: a tracker item this ask blocks (e.g. act-3c89); consumed by ask list --blocks; act ready honors it only once the act issue carries the matching external dep, and for an act id ask new prints that act dep add command to stderr; repeatable")
 	asJSON := fs.Bool("json", false, "Output the new item as JSON")
-	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(fs, args)); err != nil {
 		return handleParseErr(err, fs, "new",
 			"ask new <title> [flags]",
 			"File a new request. Title is required (1..200 chars, no newlines).\n"+
@@ -36,6 +36,9 @@ func runNew(args []string) int {
 				"rendered as clickable in UIs. ask new has no --links flag in v1; populate\n"+
 				"links via the MCP ask_new tool or by writing the item JSON directly. See\n"+
 				"`ask help schema` for the full field list.")
+	}
+	if refuseExtraArgs(fs, args, 1) {
+		return 2
 	}
 	if fs.NArg() < 1 {
 		fmt.Fprintln(os.Stderr, "ask new: title is required")

@@ -320,7 +320,7 @@ func TestNewRecipientRejectsOverlong(t *testing.T) {
 
 // TestNewJSONFlagAfterPositional pins the bool-flag form of the same bug:
 // `ask new "title" --json` must emit JSON. (`--json` is a boolean flag, so
-// reorderFlagsFirst's value-greediness needs to not eat the title.)
+// reorderFlagsFirst must not take the title as its value.)
 func TestNewJSONFlagAfterPositional(t *testing.T) {
 	dir := t.TempDir()
 	cwd, _ := os.Getwd()

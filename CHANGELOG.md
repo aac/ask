@@ -136,9 +136,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a human's inbox.
 
 ### Fixed
-- `ask harvest` refuses an argument that is not a flag (exit 2, naming it, neither store
-  changed). It ignored the argument and every flag after it, so `--clean true --json` ran
-  without `--json`.
+- Every verb refuses an argument it does not take (exit 2, naming it, nothing written).
+  Extra arguments were ignored, and often the flags after them: `ask new t --json true
+  --urgency blocker` filed an ask titled "true" at normal urgency, and `ask harvest --clean
+  true --json` ran without `--json`. A switch is given alone or as `--json=true`. A switch
+  before the title or id no longer drops the flags after it: `ask new --json t --body b`
+  stores the body.
 - `ask harvest --from` naming the current store in another letter case, on a volume that
   ignores case, is refused at once (exit 2) as the same store. It waited 10 seconds and
   blamed another process's lock.

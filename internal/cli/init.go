@@ -47,6 +47,9 @@ func runInit(args []string) int {
 			"ask init [flags]",
 			"Initialize a .ask/ directory in the current project. Idempotent.")
 	}
+	if refuseExtraArgs(fs, args, 0) {
+		return 2
+	}
 
 	cwd, err := os.Getwd()
 	if err != nil {

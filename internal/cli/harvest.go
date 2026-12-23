@@ -70,16 +70,12 @@ func runHarvest(args []string) int {
 	clean := fs.Bool("clean", false, "Remove the source files of every item the target now holds in full; one that differs from its delivered copy is kept")
 	untrusted := fs.Bool("untrusted", false, "Import only the text of open items, for a source you do not trust: no subscriptions, fire record, verifier or recipient, and what is left out is named. filed_by is prefixed with \"untrusted:\"")
 	asJSON := fs.Bool("json", false, "Emit the harvest summary as JSON on stdout")
-	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(fs, args)); err != nil {
 		return handleParseErr(err, fs, "harvest",
 			"ask harvest --from <path> [flags]",
 			"Copy items from a worktree's .ask/ into the current store. Used by orchestrators after a worktree subagent completes so the human's main inbox sees what the subagent filed. A re-run is a no-op: an item already delivered is named and not copied again.")
 	}
-	// Harvest takes no positional argument. Flag parsing stops at the first
-	// one, so every flag after it went unread: refuse before acting on the
-	// flags that were read, or reporting one of them missing.
-	if fs.NArg() > 0 {
-		fmt.Fprintf(os.Stderr, "ask harvest: unexpected argument %q\n", cleanText(fs.Arg(0)))
+	if refuseExtraArgs(fs, args, 0) {
 		return 2
 	}
 	if strings.TrimSpace(*from) == "" {

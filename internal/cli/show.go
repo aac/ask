@@ -33,10 +33,13 @@ func runShow(args []string) int {
 	fs.SetOutput(io.Discard)
 	fs.Usage = noUsage
 	asJSON := fs.Bool("json", false, "emit JSON Item object (spec §1.5)")
-	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(fs, args)); err != nil {
 		return handleParseErr(err, fs, "show",
 			"ask show <id-or-prefix> [flags]",
 			"Show one item's full detail. The id may be a full id or any non-empty prefix.")
+	}
+	if refuseExtraArgs(fs, args, 1) {
+		return 2
 	}
 	if fs.NArg() < 1 {
 		fmt.Fprintln(os.Stderr, "ask show: id required")

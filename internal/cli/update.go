@@ -48,12 +48,15 @@ func runUpdate(args []string) int {
 	verifier := fs.String("verifier", "", "Replace the verifier's shell command (keeps its timeout; adds a verifier if the item has none)")
 	verifierClear := fs.Bool("verifier-clear", false, "Remove the item's verifier")
 	asJSON := fs.Bool("json", false, "Emit the updated Item as JSON on stdout")
-	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(fs, args)); err != nil {
 		return handleParseErr(err, fs, "update",
 			"ask update <id> [flags]",
 			"Correct an item's title, body, or verifier in place. Makes no state transition:\n"+
 				"an open ask stays open. Use --body-append to add a dated status\n"+
 				"correction rather than rewriting what was true when it was filed.")
+	}
+	if refuseExtraArgs(fs, args, 1) {
+		return 2
 	}
 
 	// Distinguish "flag absent" from "flag set to empty string": `--body ""`

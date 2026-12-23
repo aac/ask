@@ -61,12 +61,15 @@ func runSubscribe(args []string) int {
 	var argList argFlags
 	fs.Var(&argList, "arg", "Argument handed to the handler as data, key=value. Repeatable")
 	asJSON := fs.Bool("json", false, "Emit {id, status, subscription} as JSON on stdout")
-	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(fs, args)); err != nil {
 		return handleParseErr(err, fs, "subscribe",
 			"ask subscribe <id> --on <event>[,<event>] --handler <name> [flags]",
 			"Ask for a handler to run when this item is resolved, closed or reopened.\n"+
 				"Stores the subscription and prints the item's current status; it never\n"+
 				"runs the handler.")
+	}
+	if refuseExtraArgs(fs, args, 1) {
+		return 2
 	}
 	if fs.NArg() < 1 {
 		fmt.Fprintln(os.Stderr, "ask subscribe: id required")
@@ -176,11 +179,14 @@ func runUnsubscribe(args []string) int {
 	fs.SetOutput(io.Discard)
 	fs.Usage = noUsage
 	asJSON := fs.Bool("json", false, "Emit {id, unsubscribed} as JSON on stdout")
-	if err := fs.Parse(reorderFlagsFirst(args)); err != nil {
+	if err := fs.Parse(reorderFlagsFirst(fs, args)); err != nil {
 		return handleParseErr(err, fs, "unsubscribe",
 			"ask unsubscribe <id> <subscription-id-prefix> [flags]",
 			"Remove one subscription from an item. `ask show <id>` lists the\n"+
 				"subscription ids.")
+	}
+	if refuseExtraArgs(fs, args, 2) {
+		return 2
 	}
 	if fs.NArg() < 2 {
 		fmt.Fprintln(os.Stderr, "ask unsubscribe: item id and subscription id required")

@@ -281,7 +281,7 @@ The full taxonomy. Every CLI invocation returns exactly one of these.
 | Code | Meaning | Examples |
 |---|---|---|
 | `0` | Success | normal completion of any verb |
-| `2` | Validation error | bad flag, missing required arg, title >200 chars, urgency not in set, invalid transition (e.g. `resolve` on a `closed` item), unknown subcommand, unknown help topic, attempt to set `verifier.type` to a reserved-but-unimplemented value (`url`, `mcp`), `ask subscribe` on a `closed` item or with a handler that is not installed (§14.2), `ask harvest` without `--from`, with an argument that is not a flag, or from the current store itself (§14.7) |
+| `2` | Validation error | bad flag, missing required arg, an argument the verb does not take, title >200 chars, urgency not in set, invalid transition (e.g. `resolve` on a `closed` item), unknown subcommand, unknown help topic, attempt to set `verifier.type` to a reserved-but-unimplemented value (`url`, `mcp`), `ask subscribe` on a `closed` item or with a handler that is not installed (§14.2), `ask harvest` without `--from` or from the current store itself (§14.7) |
 | `3` | Not found | id prefix matches zero items |
 | `4` | Ambiguous id prefix | id prefix matches >1 items |
 | `5` | I/O / disk error | cannot read/write `.ask/`, corrupt `config.json` (§7), an item file that is corrupt or carries a `schema_version` other than `"1"` (§1.1.1) when a verb addresses that item (`ask list` skips it with a warning and exits `5` only if no item was readable, or if `--strict` was given and any item was skipped, §7.2), a refused `ask harvest` (§14.7), atomic-rename failure, no `.ask/` present when one is required (run `ask init` first) |
@@ -293,6 +293,7 @@ Notes:
 
 - `1` is intentionally unused so that Go's default `exit(1)` from an uncaught panic remains distinguishable from any deliberate exit.
 - Writers of one store are serialized by the store lock (§8). A writer that cannot take the lock within 10 s exits `5` with `ask <verb>: store is locked by another ask process (waited 10s); nothing was written` on stderr; the MCP tools return the same message with code `5`. Nothing has been written when that happens, so the call can be retried as is.
+- Every verb refuses more arguments than it takes, before it reads or writes anything: `ask <verb>: unexpected argument "<arg>"` on stderr, exit `2`. `unsubscribe` takes two; `new`, `show`, `update`, `resolve`, `reopen`, `close`, `subscribe`, `fires` and `help` take at most one; `init`, `list`, `harvest`, `mcp` and `version` take none. A boolean flag is given alone or as `--json=true`: in `--json true` the `true` is an argument of its own, and it is the one named, with `(write --json=true)` after it. Any other flag takes the next word as its value even when that word starts with `-`. After `--` every word is an argument, so `ask new -- "-5 degrees"` files a title that starts with a dash.
 - `--help` / `-h` / `ask help [valid-topic]` always return `0`. An unknown help topic returns `2`.
 - Exit code 6 supersedes 0 for idempotent no-ops so that scripts that care can branch on it; scripts that don't care can treat `0` and `6` as equivalent (both leave the system in the desired state).
 
@@ -1021,7 +1022,7 @@ missed: <event> at <time> by a build that does not fire; not retried
 
 `ask harvest` copies, for each source item the target does not hold yet: its subs file if it has subscriptions, its fire record if it has one, and then the item. Of the record it carries the record lines (§14.5) as they were written and no other line. With `--clean` the source files of every item the target then fully holds (§14.7.1) are removed after every copy has succeeded. Without the record, a harvested item whose handler ran would meet the `missed` rule in the target store.
 
-Three mistakes in the command exit `2` with nothing written to either store: `--from` missing or empty; a source that is the current store; and any argument that is not a flag, `ask harvest: unexpected argument "<arg>"`. Harvest takes none, and flag parsing stops at the first, so `--clean true --json` would otherwise run without `--json`. A switch is given alone or as `--clean=true`.
+Three mistakes in the command exit `2` with nothing written to either store: `--from` missing or empty; a source that is the current store; and any argument that is not a flag, `ask harvest: unexpected argument "<arg>"` (§2).
 
 The all-or-nothing rule of §1.1.1 covers the two new files: a source subs file or fire record that cannot be read, and a target file in `subs/` or `fires/` whose name differs from a source file's only in case, each refuse the whole harvest before anything is written.
 
