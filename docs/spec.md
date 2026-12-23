@@ -1036,13 +1036,18 @@ So a re-run is a no-op with exit `0`, and a run that failed part-way is finished
 
 An already-delivered item is listed under `differs` too, on every run and with or without `--clean`, when any of these holds:
 
-- its title or its body is not equal to the target's, whichever side was edited;
+- any field the filer sets (`title`, `body`, `urgency`, `filed_by`, `recipient`, `tracker_ref`, `verifier`, `links`, `blocks`) is not equal to the target's, whichever side was edited;
+- the source is not `open`, and its `status`, `resolution_note`, `verification_output`, `resolved_at`, `verified_at` or `closed_at` is not equal to the target's;
+- the source is `open` but one of those last five is set (it was reopened) and is not equal to the target's;
 - a source subscription is not in the target under the same id with the same handler, arguments and events, whether it was added to the source later or removed from the target;
 - a fire record line of the source is not in the target's record;
 - the target's subs file or fire record cannot be read, and the source has one;
+- the target's item file is a symlink, or its subs file is and the source has one: it may lead to the source's own file;
 - a fire in the source may still be running (the 90 second window above). Nothing is copied for a delivered item, so this does not refuse the run.
 
-`--clean` never removes the source files of an item under `differs`; someone who has looked removes them by hand. It removes the source files of every other item, the item file last, so a removal that fails part-way is finished by the next run. A subscription or fire the target has and the source has not is no difference. Nor is any other item field: the status, the resolution note, the verifier and the rest are the target's once the item is delivered, and a later change to one of them in the source goes when the source is cleaned.
+`--clean` never removes the source files of an item under `differs`; someone who has looked removes them by hand. It removes the source files of every other item, the item file last, so a removal that fails part-way is finished by the next run. A source still `open` whose item has since been resolved, verified or closed in the target is the normal case and no difference. Nor is a subscription or fire the target has and the source has not.
+
+Before it reads any item, harvest checks that the source's files are its own. If the source's `items/`, `subs/` or `fires/` is a symlink or not a directory, or is the same directory as any of the target's three (whichever path leads there), it exits `5` naming the directory, with nothing copied or removed, with or without `--clean`. Otherwise every item would read as already delivered and `--clean` would delete the target's only copy. A missing directory is fine, and a target directory may be a symlink to anywhere but the source's. A single source file that is a symlink or a hard link to the target's is not refused, since removing a link leaves the target's data in place; the exception is a fire record that is a symlink, which no read follows, so it counts as an unreadable source record.
 
 ### 14.8 Builds without callbacks
 

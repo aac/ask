@@ -110,9 +110,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   named under `already_delivered` and not copied again, exit 0; it used to refuse the whole
   run as an id collision. An item is now written after its subscriptions and fire record,
   so a run that failed part-way is finished by running it again instead of being blocked by
-  its own half-copied item. `--clean` keeps the source files of a delivered item whose title,
-  body, subscriptions or fire record the target does not match, and names it on stderr and
-  under `differs`. The same id with another `created_at` is still a collision, and a target
+  its own half-copied item. `--clean` keeps the source files of a delivered item that holds
+  anything the target does not (an edited field, a resolution, a subscription, a fire), and
+  names it on stderr and under `differs`. A source whose `items/`, `subs/` or `fires/` is a
+  symlink, or is the target's own directory, is refused (exit 5). The same id with another `created_at` is still a collision, and a target
   item that cannot be read under a source item's id refuses the run. `--json` gains
   `already_delivered` and `differs`, always arrays.
 - `ask help workflow`, `ask help mcp` and the spec no longer say that ask runs nothing and

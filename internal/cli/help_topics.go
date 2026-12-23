@@ -72,10 +72,13 @@ Cross-store move
                              cannot be read, or source==target refuses the
                              call with nothing copied. --clean removes the
                              source files of every item this store now
-                             holds in full. One whose title, body,
-                             subscriptions or fire record this store does
-                             not match is kept, and named on stderr and
-                             under "differs" in --json; exit stays 0.
+                             holds in full. One that holds anything this
+                             store does not (an edited field, a
+                             resolution, a subscription, a fire) is kept,
+                             and named on stderr and under "differs" in
+                             --json; exit stays 0. A source .ask/items,
+                             subs or fires that is a symlink, or is this
+                             store's own, is refused (exit 5).
 
 Callbacks (no transition)
   ask subscribe <id> --on <event>[,<event>] --handler <name>
