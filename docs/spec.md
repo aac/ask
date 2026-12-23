@@ -360,7 +360,7 @@ Implements act's prefix-resolution policy:
 - 1 match → operate on that id.
 - >1 matches → exit 4; stderr lists the ambiguous ids (newline-separated).
 - A full 4-char id with no match still exits 3 (not 4); a full 4-char id that exists matches itself.
-- Only files named for a valid id (§1.1, `ask-<4 lowercase hex>.json`) are candidates. A stray file in `items/` whose name is not one (`ASK-AAAB.json`) never makes a prefix ambiguous and never stands in for the item whose name it resembles. If a prefix matches no item but would match such a file, the verb exits 5 (not 3) and stderr names the file.
+- Only files named for a valid id (§1.1, `ask-<4 lowercase hex>.json`) are candidates. A stray file in `items/` whose name is not one (`ASK-AAAB.json`) never makes a prefix ambiguous and never stands in for the item whose name it resembles. If a prefix matches no item but would match such a file, the verb exits 5 (not 3) and stderr names the file, with each non-printable character of the name replaced by a space (§1.5). The MCP tools carry the name as it is on disk.
 
 ---
 

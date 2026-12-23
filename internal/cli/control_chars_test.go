@@ -2,6 +2,8 @@ package cli
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -112,5 +114,40 @@ func TestItemTextKeepsOrdinaryUnicode(t *testing.T) {
 	out := captureStdout(t, func() { Run([]string{"show", "ask-3c89"}) })
 	if !strings.Contains(out, "Title:    "+title+"\n") || !strings.Contains(out, "\n"+body+"\n") {
 		t.Errorf("show changed the title or body: %q", out)
+	}
+}
+
+// TestStrayNameErrorPrintsWithoutControls: a prefix that matches only a
+// stray file names the file on stderr without its control characters, in
+// every verb that takes an id, and keeps an ordinary name as it is.
+func TestStrayNameErrorPrintsWithoutControls(t *testing.T) {
+	subsInstall(t, subsHome(t), "h")
+	dir, _ := subsSeed(t, core.StatusOpen)
+	for _, name := range []string{"zz\x1b[2J\u202e\nFORGED.json", "yy café 日本.json"} {
+		if err := os.WriteFile(filepath.Join(dir, ".ask", "items", name), []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{
+		{"show"}, {"show", "--json"}, {"resolve"}, {"close"}, {"reopen"}, {"fires"},
+		{"update", "--title", "x"},
+		{"subscribe", "--on", "close", "--handler", "h"},
+		{"unsubscribe"},
+	} {
+		for prefix, file := range map[string]string{
+			"zz": "zz [2J  FORGED.json",
+			"yy": "yy café 日本.json",
+		} {
+			full := append(append([]string{}, args...), prefix)
+			if args[0] == "unsubscribe" {
+				full = append(full, "ab")
+			}
+			code, stdout, stderr := subsRun(t, full...)
+			want := "ask " + args[0] + ": invalid ask id: no item matches \"" + prefix +
+				"\", only stray file(s) in .ask/items/ not named for an id: " + file + "\n"
+			if code != 5 || stdout != "" || stderr != want {
+				t.Errorf("%q: exit %d, stdout %q, stderr %q; want exit 5, stderr %q", full, code, stdout, stderr, want)
+			}
+		}
 	}
 }

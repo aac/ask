@@ -67,7 +67,8 @@ func runShow(args []string) int {
 			fmt.Fprintf(os.Stderr, "ask show: %v\n", err)
 			return 4
 		default:
-			fmt.Fprintf(os.Stderr, "ask show: %v\n", err)
+			// The message can name stray files in .ask/items/.
+			fmt.Fprintf(os.Stderr, "ask show: %s\n", cleanText(err.Error()))
 			return 5
 		}
 	}

@@ -146,7 +146,8 @@ func runUpdate(args []string) int {
 		return nil
 	})
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ask update: %v\n", err)
+		// The message can name stray files in .ask/items/.
+		fmt.Fprintf(os.Stderr, "ask update: %s\n", cleanText(err.Error()))
 		return mutateErrExit(err)
 	}
 	it := ch.Item

@@ -97,7 +97,8 @@ func mutate(verb string, args []string, asJSON bool, fn func(*core.Item, time.Ti
 	}
 	ch, err := store.Mutate(args[0], time.Now().UTC(), fn)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ask %s: %v\n", verb, err)
+		// The message can name stray files in .ask/items/.
+		fmt.Fprintf(os.Stderr, "ask %s: %s\n", verb, cleanText(err.Error()))
 		return mutateErrExit(err)
 	}
 	it := ch.Item

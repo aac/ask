@@ -106,7 +106,8 @@ func runSubscribe(args []string) int {
 	}
 	res, err := store.Subscribe(fs.Arg(0), events, *handler, subArgs, time.Now().UTC())
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "ask subscribe: %v\n", err)
+		// The message can name stray files in .ask/items/.
+		fmt.Fprintf(os.Stderr, "ask subscribe: %s\n", cleanText(err.Error()))
 		return mutateErrExit(err)
 	}
 
@@ -196,7 +197,7 @@ func runUnsubscribe(args []string) int {
 	}
 	id, removed, err := store.Unsubscribe(fs.Arg(0), subPrefix)
 	if err != nil {
-		// The message can name stored subscription ids.
+		// The message can name stray files and stored subscription ids.
 		fmt.Fprintf(os.Stderr, "ask unsubscribe: %s\n", cleanText(err.Error()))
 		switch {
 		case errors.Is(err, core.ErrSubNotFound):

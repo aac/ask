@@ -119,6 +119,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a human's inbox.
 
 ### Fixed
+- An id that matches only a stray file in `.ask/items/` no longer prints that file's name raw
+  to the terminal. `show`, `resolve`, `close`, `reopen`, `update`, `subscribe` and `fires`
+  wrote an escape sequence in the name out as it was; each non-printable character now prints
+  as a space. Exit codes, ordinary file names and MCP output are unchanged.
 - `ask list` and `ask show` no longer print an item's control characters to the terminal. An
   escape sequence in a title, body or any other text field was written out as stored, so an
   item could clear or rewrite the reader's screen, and a newline in a hand-written title

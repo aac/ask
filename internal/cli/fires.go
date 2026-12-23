@@ -71,7 +71,8 @@ func runFires(args []string) int {
 				fmt.Fprintf(os.Stderr, "ask fires: %v\n", err)
 				return 4
 			}
-			fmt.Fprintf(os.Stderr, "ask fires: %v\n", err)
+			// The message can name stray files in .ask/items/.
+			fmt.Fprintf(os.Stderr, "ask fires: %s\n", cleanText(err.Error()))
 			return 5
 		}
 		ids = []string{full}
