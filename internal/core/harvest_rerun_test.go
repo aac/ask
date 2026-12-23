@@ -364,3 +364,211 @@ func TestHarvestFailedCleanIsFinishedByRerun(t *testing.T) {
 		}
 	}
 }
+
+// TestHarvestRefusesSharedDirectories: a source whose items/ is the
+// target's own items/ through a symlink has every item "delivered", and
+// --clean would remove the only copy. A source directory that is a symlink
+// or no directory, and one the target's path leads to, each refuse the run
+// before anything is written or removed.
+func TestHarvestRefusesSharedDirectories(t *testing.T) {
+	link := func(t *testing.T, from, to string) {
+		t.Helper()
+		if err := os.RemoveAll(from); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(to, from); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{"items", "subs", "fires"} {
+		for _, tc := range []struct {
+			name  string
+			setup func(t *testing.T, tgt, src *FileStore)
+			want  string
+		}{
+			{"source is a symlink to the target's", func(t *testing.T, tgt, src *FileStore) {
+				link(t, filepath.Join(src.Root(), d), filepath.Join(tgt.Root(), d))
+			}, "source .ask/" + d + " is a symlink"},
+			{"target is a symlink to the source's", func(t *testing.T, tgt, src *FileStore) {
+				link(t, filepath.Join(tgt.Root(), d), filepath.Join(src.Root(), d))
+			}, "source .ask/" + d + " and target .ask/" + d + " are the same directory"},
+			{"source is a symlink elsewhere", func(t *testing.T, tgt, src *FileStore) {
+				link(t, filepath.Join(src.Root(), d), t.TempDir())
+			}, "source .ask/" + d + " is a symlink"},
+			{"source is a file", func(t *testing.T, tgt, src *FileStore) {
+				if err := os.RemoveAll(filepath.Join(src.Root(), d)); err != nil {
+					t.Fatal(err)
+				}
+				rerunWrite(t, src, d, "")
+			}, "source .ask/" + d + " is not a directory"},
+		} {
+			t.Run(d+": "+tc.name, func(t *testing.T) {
+				tgt, src := rerunStores(t)
+				rerunHarvest(t, tgt, src, false)
+				tc.setup(t, tgt, src)
+				tgtBefore, srcBefore := rerunRead(t, tgt), rerunRead(t, src)
+				for _, clean := range []bool{false, true} {
+					_, err := Harvest(tgt, src, clean)
+					if !errors.Is(err, ErrSharedDirs) || !strings.Contains(err.Error(), tc.want) {
+						t.Errorf("clean=%v: got %v, want ErrSharedDirs saying %q", clean, err, tc.want)
+					}
+					if got := rerunRead(t, tgt); got != tgtBefore {
+						t.Fatalf("clean=%v: target now %q, was %q", clean, got, tgtBefore)
+					}
+					if got := rerunRead(t, src); got != srcBefore {
+						t.Fatalf("clean=%v: source now %q, was %q", clean, got, srcBefore)
+					}
+				}
+			})
+		}
+	}
+}
+
+// rerunRead returns what the item's three files hold, read through any
+// symlink on the way.
+func rerunRead(t *testing.T, s *FileStore) [3]string {
+	t.Helper()
+	var out [3]string
+	for i, rel := range []string{"items/" + rerunID + ".json", "subs/" + rerunID + ".json", "fires/" + rerunID + ".jsonl"} {
+		b, err := os.ReadFile(filepath.Join(s.Root(), rel))
+		if err != nil {
+			out[i] = "unreadable"
+			continue
+		}
+		out[i] = string(b)
+	}
+	return out
+}
+
+// A single source file that is a link to the target's: --clean removes the
+// link and the target keeps its data. (A fires file that is a symlink is
+// refused by the read.) The other way round, a target file that is a
+// symlink to the source's, removing the source would leave the target
+// nothing, so the source is kept.
+func TestHarvestCleanLinkedFiles(t *testing.T) {
+	files := []string{"items/" + rerunID + ".json", "subs/" + rerunID + ".json", "fires/" + rerunID + ".jsonl"}
+	for _, rel := range files {
+		for _, tc := range []struct {
+			name            string
+			link            func(old, new string) error
+			fromTarget      bool // the target's file is the link
+			refused, differ bool
+		}{
+			{name: "source hard link", link: os.Link},
+			{name: "source symlink", link: os.Symlink, refused: strings.HasPrefix(rel, "fires/")},
+			{name: "target hard link", link: os.Link, fromTarget: true},
+			{name: "target symlink", link: os.Symlink, fromTarget: true, differ: true},
+		} {
+			t.Run(rel+": "+tc.name, func(t *testing.T) {
+				tgt, src := rerunStores(t)
+				rerunHarvest(t, tgt, src, false)
+				real, linked := filepath.Join(tgt.Root(), rel), filepath.Join(src.Root(), rel)
+				if tc.fromTarget {
+					real, linked = linked, real
+				}
+				if err := os.Remove(linked); err != nil {
+					t.Fatal(err)
+				}
+				if err := tc.link(real, linked); err != nil {
+					t.Fatal(err)
+				}
+				tgtBefore, srcBefore := rerunRead(t, tgt), rerunRead(t, src)
+
+				res, err := Harvest(tgt, src, true)
+				if got := rerunRead(t, tgt); got != tgtBefore {
+					t.Fatalf("the target lost data: now %q, was %q", got, tgtBefore)
+				}
+				if tc.refused {
+					if !errors.Is(err, ErrUnreadableSource) {
+						t.Fatalf("got %v, want ErrUnreadableSource", err)
+					}
+				} else if err != nil {
+					t.Fatal(err)
+				} else if len(res.Differs) > 0 != tc.differ {
+					t.Errorf("Differs = %+v, want any: %v", res.Differs, tc.differ)
+				}
+				want := srcBefore
+				if !tc.refused && !tc.differ {
+					want = [3]string{"unreadable", "unreadable", "unreadable"}
+				}
+				if got := rerunRead(t, src); got != want {
+					t.Errorf("source now %q, want %q", got, want)
+				}
+			})
+		}
+	}
+}
+
+// Every item field: what the source holds and the target does not keeps
+// the source under --clean and is not carried. The target moving on while
+// the source is still open is no difference.
+func TestHarvestCleanComparesEveryField(t *testing.T) {
+	str := func(s string) *string { return &s }
+	later := rerunFiled.Add(time.Hour)
+	resolved := func(it *Item) { _ = Resolve(it, "found it in the vault", later) }
+	closed := func(it *Item) { _ = Close(it, "no longer needed", later) }
+	cases := []struct {
+		name     string
+		src, tgt func(*Item)
+		reasons  string // "" when the source is removed
+	}{
+		{"both open", nil, nil, ""},
+		{"target resolved", nil, resolved, ""},
+		{"target closed", nil, closed, ""},
+		{"target resolved, verified and closed", nil, func(it *Item) {
+			resolved(it)
+			_ = Close(it, "", later)
+			it.VerifiedAt, it.VerificationOutput = &later, str("ok")
+		}, ""},
+		{"the same resolution on both", resolved, resolved, ""},
+
+		{"source resolved", resolved, nil, "status, resolution_note, resolved_at"},
+		{"source closed", closed, nil, "status, resolution_note, closed_at"},
+		{"both resolved, other notes", resolved, func(it *Item) { _ = Resolve(it, "other", later) }, "resolution_note"},
+		{"both resolved, only the target has a note", func(it *Item) { _ = Resolve(it, "", later) }, resolved, "resolution_note"},
+		{"both resolved, other times", resolved, func(it *Item) { _ = Resolve(it, "found it in the vault", later.Add(1)) }, "resolved_at"},
+		{"source verified", func(it *Item) { resolved(it); it.VerifiedAt = &later }, resolved, "verified_at"},
+		{"source resolved and reopened", func(it *Item) { resolved(it); _ = Reopen(it, "verifier said no", later) }, nil, "resolution_note, verification_output"},
+
+		{"urgency", func(it *Item) { it.Urgency = UrgencyBlocker }, nil, "urgency"},
+		{"filed_by", func(it *Item) { it.FiledBy = str("x") }, nil, "filed_by"},
+		{"recipient", func(it *Item) { it.Recipient = str("x") }, nil, "recipient"},
+		{"tracker_ref", func(it *Item) { it.TrackerRef = str("x") }, nil, "tracker_ref"},
+		{"verifier added", func(it *Item) { it.Verifier = &Verifier{Type: VerifierShell, Command: "true", TimeoutSeconds: 60} }, nil, "verifier"},
+		{"verifier only in the target", nil, func(it *Item) { it.Verifier = &Verifier{Type: VerifierShell, Command: "true", TimeoutSeconds: 60} }, "verifier"},
+		{"links", func(it *Item) { it.Links = []Link{{Label: "a", URL: "b"}} }, nil, "links"},
+		{"blocks", func(it *Item) { it.Blocks = []string{"act-3c89"} }, nil, "blocks"},
+		{"verifier added, target resolved", func(it *Item) { it.Verifier = &Verifier{Type: VerifierShell, Command: "true", TimeoutSeconds: 60} }, resolved, "verifier"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tgt, src := rerunStores(t)
+			rerunHarvest(t, tgt, src, false)
+			if tc.src != nil {
+				rerunEdit(t, src, tc.src)
+			}
+			if tc.tgt != nil {
+				rerunEdit(t, tgt, tc.tgt)
+			}
+			tgtBefore, srcBefore := rerunRead(t, tgt), rerunRead(t, src)
+			res := rerunHarvest(t, tgt, src, true)
+			got := ""
+			for _, d := range res.Differs {
+				got += strings.Join(d.Reasons, ", ")
+			}
+			if got != tc.reasons {
+				t.Errorf("reasons %q, want %q", got, tc.reasons)
+			}
+			want := srcBefore
+			if tc.reasons == "" {
+				want = [3]string{"unreadable", "unreadable", "unreadable"}
+			}
+			if s := rerunRead(t, src); s != want {
+				t.Errorf("source now %q, want %q", s, want)
+			}
+			if g := rerunRead(t, tgt); g != tgtBefore {
+				t.Errorf("target was changed: %q, was %q", g, tgtBefore)
+			}
+		})
+	}
+}

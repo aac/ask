@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -45,6 +46,14 @@ var ErrUnreadableSource = errors.New("unreadable source item(s)")
 // fires file of a source item that has one, named as fires/<file>. The
 // message names each such file; neither store is mutated.
 var ErrStrayTarget = errors.New("target file differs from a source item's only in case")
+
+// ErrSharedDirs is returned by Harvest when the source's items, subs or
+// fires directory is a symlink or not a directory, or is the same
+// directory as one of the target's. Then a source file may be the target's
+// own: every item would read as delivered, and --clean would delete the
+// only copy. The message names each such directory; neither store is
+// mutated.
+var ErrSharedDirs = errors.New("source files may not be the source's own")
 
 // ErrFireRunning is returned by Harvest when a source item has a fire
 // whose handler may still be running: a started line with no result line,
@@ -183,25 +192,70 @@ type harvestItem struct {
 	running []string // fires whose handler may still be running
 }
 
+// checkHarvestDirs refuses, with ErrSharedDirs, a source whose files may
+// belong to the target (or to anyone else): each of its three directories
+// must be a real one, and none may be the same directory as any of the
+// target's, however either path leads there. A missing directory is fine.
+func checkHarvestDirs(target, source *FileStore) error {
+	subdirs := []string{itemsSubdir, subsSubdir, firesSubdir}
+	tgtDirs := map[string]os.FileInfo{}
+	for _, d := range subdirs {
+		// Stat, not Lstat: a target directory may be a symlink, and what
+		// matters is where it leads.
+		fi, err := os.Stat(filepath.Join(target.root, d))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("stat target %s dir: %w", d, err)
+		}
+		tgtDirs[d] = fi
+	}
+	var problems []string
+	for _, d := range subdirs {
+		fi, err := os.Lstat(filepath.Join(source.root, d))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("stat source %s dir: %w", d, err)
+		}
+		if !fi.IsDir() {
+			what := "not a directory"
+			if fi.Mode()&os.ModeSymlink != 0 {
+				what = "a symlink"
+			}
+			problems = append(problems, fmt.Sprintf("source .ask/%s is %s", d, what))
+			continue
+		}
+		for _, td := range subdirs {
+			if tfi, ok := tgtDirs[td]; ok && os.SameFile(fi, tfi) {
+				problems = append(problems, fmt.Sprintf("source .ask/%s and target .ask/%s are the same directory", d, td))
+			}
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("%w, nothing copied or removed: %s", ErrSharedDirs, strings.Join(problems, ", "))
+	}
+	return nil
+}
+
 // deliveredDiff compares an already-delivered source item with the
 // target's copy and says why the source files may not be removed; no
 // reasons means the target holds everything the source has. Harvest
 // carries nothing a second time, so whatever was added to the source after
 // delivery exists there alone.
 //
-// Of the item itself only title and body are compared: status and the
-// other fields move on in the target once it is delivered, and the
-// target's copy is the ask. Subscriptions and fire record lines must each
+// Of the item, see itemDiff. Subscriptions and fire record lines must each
 // be present in the target, which may hold more of its own. What cannot be
-// read in the target is not known to be there. A fire that may still be
-// running will write its result into the source store, so its record stays.
+// read in the target is not known to be there, and a target file that is a
+// symlink may lead to the very source file in question. A fire that may
+// still be running will write its result into the source store, so its
+// record stays.
 func deliveredDiff(target *FileStore, src harvestItem, tgt *Item) []string {
-	var reasons []string
-	if src.item.Title != tgt.Title {
-		reasons = append(reasons, "title")
-	}
-	if src.item.Body != tgt.Body {
-		reasons = append(reasons, "body")
+	reasons := itemDiff(src.item, tgt)
+	if target.isSymlink(itemsSubdir, src.id+".json") {
+		reasons = append(reasons, "the target's item file is a symlink")
 	}
 	if len(src.subs.Subscriptions) > 0 {
 		have, err := target.LoadSubs(src.id)
@@ -209,9 +263,12 @@ func deliveredDiff(target *FileStore, src harvestItem, tgt *Item) []string {
 			reasons = append(reasons, fmt.Sprintf("subscriptions unreadable in the target: %v", err))
 		} else if n := subsMissing(src.subs, have); n > 0 {
 			reasons = append(reasons, fmt.Sprintf("%d subscription(s) not in the target", n))
+		} else if target.isSymlink(subsSubdir, src.id+".json") {
+			reasons = append(reasons, "the target's subs file is a symlink")
 		}
 	}
 	if len(src.fires) > 0 {
+		// readFiresFile refuses a symlink itself.
 		have, _, err := target.readFiresFile(src.id)
 		if err != nil {
 			reasons = append(reasons, fmt.Sprintf("fire record unreadable in the target: %v", err))
@@ -223,6 +280,62 @@ func deliveredDiff(target *FileStore, src harvestItem, tgt *Item) []string {
 		reasons = append(reasons, "a handler may still be running")
 	}
 	return reasons
+}
+
+// isSymlink reports whether <subdir>/<name> in the store is a symlink.
+func (s *FileStore) isSymlink(subdir, name string) bool {
+	fi, err := os.Lstat(filepath.Join(s.root, subdir, name))
+	return err == nil && fi.Mode()&os.ModeSymlink != 0
+}
+
+// itemDiff names the fields of a delivered source item whose value the
+// target does not hold. Every field the filer sets must be equal. The
+// lifecycle fields are different, because the target is where the item is
+// answered: a source still open while the target has moved on is the
+// normal case and no difference. A source that is not open was acted on
+// itself, so then each of them must be equal, and on an open one (a
+// reopened item) any that is set must be.
+func itemDiff(src, tgt *Item) []string {
+	var out []string
+	check := func(same bool, field string) {
+		if !same {
+			out = append(out, field)
+		}
+	}
+	check(src.Title == tgt.Title, "title")
+	check(src.Body == tgt.Body, "body")
+	check(src.Urgency == tgt.Urgency, "urgency")
+	check(samePtr(src.FiledBy, tgt.FiledBy), "filed_by")
+	check(samePtr(src.Recipient, tgt.Recipient), "recipient")
+	check(samePtr(src.TrackerRef, tgt.TrackerRef), "tracker_ref")
+	check(sameVerifier(src.Verifier, tgt.Verifier), "verifier")
+	check(slices.Equal(src.Links, tgt.Links), "links")
+	check(slices.Equal(src.Blocks, tgt.Blocks), "blocks")
+
+	open := src.Status == StatusOpen
+	check(open || src.Status == tgt.Status, "status")
+	check(open && src.ResolutionNote == nil || samePtr(src.ResolutionNote, tgt.ResolutionNote), "resolution_note")
+	check(open && src.VerificationOutput == nil || samePtr(src.VerificationOutput, tgt.VerificationOutput), "verification_output")
+	for _, f := range []struct {
+		name     string
+		src, tgt *time.Time
+	}{
+		{"resolved_at", src.ResolvedAt, tgt.ResolvedAt},
+		{"verified_at", src.VerifiedAt, tgt.VerifiedAt},
+		{"closed_at", src.ClosedAt, tgt.ClosedAt},
+	} {
+		same := f.src == nil && f.tgt == nil || f.src != nil && f.tgt != nil && f.src.Equal(*f.tgt)
+		check(open && f.src == nil || same, f.name)
+	}
+	return out
+}
+
+// samePtr reports whether two optional strings are both unset or equal.
+func samePtr(a, b *string) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
 }
 
 // subsMissing counts the subscriptions in src that have does not hold
@@ -356,6 +469,9 @@ func (s *FileStore) removeSource(it harvestItem) error {
 // creates its own project_id.
 //
 // Behavior:
+//   - Directory check, before anything else: a source directory that is a
+//     symlink, or is one of the target's own, refuses the run
+//     (ErrSharedDirs, see checkHarvestDirs).
 //   - Validation pass: every source item is Load'd via the canonical
 //     schema before anything is written. If any is unreadable, returns
 //     ErrUnreadableSource naming every unreadable id; neither store is
@@ -412,6 +528,10 @@ func Harvest(target, source *FileStore, clean bool) (*HarvestResult, error) {
 		return nil, err
 	}
 	defer unlock()
+
+	if err := checkHarvestDirs(target, source); err != nil {
+		return nil, err
+	}
 
 	srcIDs, err := source.ListIDs()
 	if err != nil {
