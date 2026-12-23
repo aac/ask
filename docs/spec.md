@@ -243,6 +243,12 @@ Invoking with an id but no field flag is a validation error (exit 2) — `ask up
 
 The three lists are sorted by id and always arrays, `[]` when empty, never `null`. `differs` is a subset of `already_delivered`. `cleaned` says that `--clean` was given and its pass ran; the source files of the ids in `differs` are still there.
 
+With `--untrusted` (§14.7.2) three things are added, and without it none of them appears:
+
+- Without `--json`, a last line `skipped <n> item(s) not open in <path>: <ids>` when any item was skipped. `nothing to harvest` is printed only when nothing was skipped either.
+- The JSON object has two more keys, always arrays: `"skipped": ["ask-aaa1"]`, and `"verifiers_removed": [{"id": "ask-3c89", "command": "true"}]`. `command` is cleaned as text is for the terminal: characters that are not printable are spaces, and it is cut after 4096 characters with `...`.
+- In both forms stderr names what was left out of each item that was not skipped, `ask harvest: <id>: verifier not imported: <command>` and `ask harvest: <id>: not imported: <parts>`, the parts being `recipient <value>`, the resolution fields that were set, `subscriptions` and `fire record`. An id under `differs` that this run imported gets `ask harvest: <id> was imported without all its source copy holds (<what>); source files kept`; so with this flag `differs` can also name an id under `harvested`.
+
 ### 1.9 `ask version`
 
 Prints the binary version (a single line) to stdout. No `--json` variant in v1.
@@ -1048,6 +1054,31 @@ An already-delivered item is listed under `differs` too, on every run and with o
 `--clean` never removes the source files of an item under `differs`; someone who has looked removes them by hand. It removes the source files of every other item, the item file last, so a removal that fails part-way is finished by the next run. A source still `open` whose item has since been resolved, verified or closed in the target is the normal case and no difference. Nor is a subscription or fire the target has and the source has not.
 
 Before it reads any item, harvest checks that the source's files are its own. If the source's `items/`, `subs/` or `fires/` is a symlink or not a directory, or is the same directory as any of the target's three (whichever path leads there), it exits `5` naming the directory, with nothing copied or removed, with or without `--clean`. Otherwise every item would read as already delivered and `--clean` would delete the target's only copy. A missing directory is fine, and a target directory may be a symlink to anywhere but the source's. A single source file that is a symlink or a hard link to the target's is not refused, since removing a link leaves the target's data in place; the exception is a fire record that is a symlink, which no read follows, so it counts as an unreadable source record.
+
+#### 14.7.2 `--untrusted`
+
+For a source that something not trusted may have written, such as a tree that came back from a sandbox. It imports an item's text and nothing that a program acts on. Without the flag harvest is as §14.7 and §14.7.1 say. A source is trusted or not by the caller's word alone; harvest does not guess.
+
+**What is imported.** The item is built from this list and no other field is carried, so a field added to the schema later is not imported until it is added here.
+
+| Field | Value in the target |
+|---|---|
+| `id`, `body`, `urgency`, `tracker_ref`, `links`, `blocks` | the source's |
+| `created_at` | the source's, in UTC |
+| `title` | the source's, trimmed as `ask new` trims it |
+| `filed_by` | the source's with `untrusted:` in front; `untrusted:` alone when the source has none or an empty one; unchanged when it already starts with `untrusted:`. No length limit is applied, as `ask new` applies none (§1.1) |
+| `status` | `open` |
+| `recipient`, `verifier`, and the five resolution and verification fields | `null` |
+
+The subs file and the fire record are looked for by name and never opened, so what they hold cannot matter, and a fire that is still running does not refuse the run. The verifier is reported so that a caller who has read it can restore it with `ask update --verifier`.
+
+**What refuses the run** (exit `5`, nothing copied or removed, every item named), beside what §14.7 and §14.7.1 list: a title, a `blocks` ref or a link outside the limits of §1.1, by the validators `ask new` and `ask_new` use, on an item of any status; an item file over 64 MiB, which is more than `ask new` can write; and an item, subs, fires, lock or `config.json` file that is a symlink, a FIFO, a device or anything but a regular file. So does a source `.ask` that is not itself a directory. Each of these is refused by its kind, before it is opened, so none of them blocks the run. Every access goes through the open `.ask` directory, and a symlink that appears in it after the check is not followed out of it: nothing outside the source's `.ask/` is read, created, written or removed. `--from` itself is the caller's and may lead through symlinks. `config.json` has to be there and is not read, since harvest uses nothing in it.
+
+**Items that are not `open`** are listed under `skipped`. They are not imported, not compared with the target and never removed from the source.
+
+**Redelivery** is §14.7.1 with one change: what is compared with the target is the item as this flag would import it. `verifier` and `recipient` are not compared, because they are never carried: a verifier restored at the inbox is no difference. An item delivered earlier without the flag is one, in `filed_by`.
+
+**`--clean`** removes the source files of every imported or already-delivered item, a subs file and a fire record included, because the run names them on stderr after the last copy and before the first removal. It keeps the item, listed under `differs`, when the source holds text that is neither in the target nor printed exactly: a difference of §14.7.1; any resolution or verification field, which an open item has after a reopen; or a verifier or recipient that cleaning or cutting changed on its way to the output, such as a command of several lines.
 
 ### 14.8 Builds without callbacks
 

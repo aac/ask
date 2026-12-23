@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `ask harvest --untrusted` imports from a store you do not trust, such as one that came back
+  from a sandbox. Only the text of open items arrives: no subscription, fire record, verifier
+  or recipient, and `filed_by` starts with `untrusted:`. What is left out is named on stderr,
+  verifier commands also under `verifiers_removed` in `--json`, and items that are not open
+  under `skipped`. An item `ask new` would refuse is refused (exit 5), and so is a source
+  whose files are symlinks, FIFOs or devices; nothing outside the source's `.ask/` is touched.
+  Without the flag `ask harvest` is unchanged.
 - The skill says where an agent may file: only into a store someone collects. In a sandbox
   with no word on collection it lists its asks in the report or pull request text and does
   not run `ask init`. The skill and the README carry a recipe for filing over ssh that
