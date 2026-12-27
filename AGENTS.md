@@ -53,7 +53,7 @@ rules, and move it when you find it misfiled:
   from the current source once and drive it as a subprocess with `HOME` pointed at a temp
   directory. Anything `ask show` or `ask fires` prints as text from a subs file or a fire
   record goes through `oneLine` / `cleanText` first: those are files on disk, and
-  `ask harvest` can bring them in from another store.
+  `ask harvest --full` can bring them in from another store.
 - **This repo dogfoods ask on its own backlog.** Mid-flight discoveries about ask itself are
   common; file them and keep working — that's the dogfood signal.
 - **The skill tree is plain files at `skills/ask/`**, shipped with the plugin and

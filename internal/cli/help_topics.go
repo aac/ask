@@ -57,14 +57,13 @@ Text correction (no transition)
                              --verifier-clear removes the verifier.
 
 Cross-store move
-  ask harvest --from <path>  Copy every item under <path>/.ask/items/
-                             into the current store. Used by orchestrators
-                             that dispatch subagents into git worktrees:
-                             each worktree gets its own gitignored .ask/,
-                             so items filed there are invisible to the
-                             main checkout until harvested. An item's
-                             subscriptions and its fire record travel
-                             with it. A re-run is a no-op: an item already
+  ask harvest --from <path>  Copy the text of every open item under
+                             <path>/.ask/items/ into the current store.
+                             Used by orchestrators that dispatch subagents
+                             into git worktrees: each worktree gets its
+                             own gitignored .ask/, so items filed there
+                             are invisible to the main checkout until
+                             harvested. A re-run is a no-op: an item already
                              delivered (same id, same created_at) is named
                              and not copied again, so run it again after a
                              failure. An id the current store uses for
@@ -74,27 +73,37 @@ Cross-store move
                              source files of every item this store now
                              holds in full. One that holds anything this
                              store does not (an edited field, a
-                             resolution, a subscription, a fire) is kept,
-                             and named on stderr and under "differs" in
-                             --json; exit stays 0. A source .ask/items,
-                             subs or fires that is a symlink, or is this
-                             store's own, is refused (exit 5).
-  ask harvest --from <path> --untrusted
-                             The same for a source you do not trust, such
-                             as a sandbox's: only the text of open items
-                             is imported. Subscriptions and fire records
-                             are not opened, verifier and recipient arrive
-                             null, and filed_by starts with "untrusted:".
-                             Each part left out is named on stderr, and a
-                             verifier's command also under
-                             "verifiers_removed" in --json: read it before
-                             restoring it with ask update --verifier.
-                             Items not open are named as skipped and stay
-                             in the source. An item ask new would refuse,
-                             or a source file that is a symlink or a FIFO,
-                             refuses the run (exit 5). --clean keeps a
-                             source whose text was neither imported nor
-                             printed exactly.
+                             resolution; with --full also a subscription
+                             or a fire) is kept, and named on stderr and
+                             under "differs" in --json; exit stays 0. A source .ask, or
+                             anything harvest uses in it, that is a
+                             symlink or a FIFO, or a source directory that
+                             is this store's own, is refused (exit 5).
+                             What the default drops: subscriptions and
+                             fire records are not opened, verifier and
+                             recipient arrive null, and filed_by starts
+                             with "untrusted:". Each part left out is
+                             named on stderr, and a verifier's command
+                             also under "verifiers_removed" in --json:
+                             read it before restoring it with ask update
+                             --verifier. Items not open are named as
+                             skipped and stay in the source. An item ask
+                             new would refuse stops the run (exit 5).
+                             --clean removes the dropped parts with the
+                             rest once they are named, and keeps a source
+                             whose text was neither imported nor printed
+                             exactly.
+                             --untrusted names this default and changes
+                             nothing.
+  ask harvest --from <path> --full
+                             Copy items of every status as they are, with
+                             their verifier, recipient, subscriptions and
+                             fire record. Right for a worktree on this
+                             host whose agent you trust, when those parts
+                             must survive. Never for a sandbox's returned
+                             tree: a subscription in the source then runs
+                             a handler on this host at the next resolve.
+                             Not together with --untrusted (exit 2).
 
 Callbacks (no transition)
   ask subscribe <id> --on <event>[,<event>] --handler <name>
@@ -679,11 +688,11 @@ Where it lives
   .ask/subs/<id>.json    an item's subscriptions. Removed with the last.
   .ask/fires/<id>.jsonl  an item's fire record: two lines per fire, a
                          started line and a result line. Mode 0600.
-  ask harvest carries both with the item, or neither with --untrusted.
+  ask harvest --full carries both with the item; without --full neither.
   A carried fire record is the source store's account of what ran;
   harvest does not check it.
   While a fire has no result line and started under 90 s ago, its
-  handler may still be running, and harvest refuses (exit 5, the item
+  handler may still be running, and --full refuses (exit 5, the item
   named): retry once the handler has finished. An item delivered before
   is not copied again, so there it refuses nothing and --clean keeps the
   source files.

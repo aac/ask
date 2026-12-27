@@ -21,8 +21,9 @@ Commands:
   resolve        Mark an item resolved (typically called by an agent).
   reopen         Reopen a resolved item (verifier failed).
   close          Close an item (final, or cancel/dismiss from open).
-  harvest        Copy items from a worktree's .ask/ into this store
-                 (for orchestrators surfacing worktree-filed asks).
+  harvest        Copy open items' text from a worktree's .ask/ into this
+                 store (for orchestrators surfacing worktree-filed asks);
+                 --full copies everything.
   mcp            Start MCP server on stdio.
   help [topic]   Show this help, or a topic: workflow, verifier, mcp, schema,
                  callbacks.

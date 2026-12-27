@@ -8,13 +8,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- `ask harvest --untrusted` imports from a store you do not trust, such as one that came back
-  from a sandbox. Only the text of open items arrives: no subscription, fire record, verifier
-  or recipient, and `filed_by` starts with `untrusted:`. What is left out is named on stderr,
-  verifier commands also under `verifiers_removed` in `--json`, and items that are not open
-  under `skipped`. An item `ask new` would refuse is refused (exit 5), and so is a source
-  whose files are symlinks, FIFOs or devices; nothing outside the source's `.ask/` is touched.
-  Without the flag `ask harvest` is unchanged.
+- `ask harvest --full` copies every item as it is, with its verifier, recipient, resolution,
+  subscriptions and fire record. That was what `ask harvest` did with no flag, and is now
+  asked for by name (see Changed). Use it for a source you trust, such as a worktree on the
+  same host.
+- `ask harvest` can import from a store you do not trust, such as one that came back from a
+  sandbox, and does so by default; `--untrusted` names that default and changes nothing, and
+  is refused together with `--full` (exit 2). Only the text of open items arrives: no
+  subscription, fire record, verifier or recipient, and `filed_by` starts with `untrusted:`.
+  What is left out is named on stderr, verifier commands also under `verifiers_removed` in
+  `--json`, and items that are not open under `skipped`. An item `ask new` would refuse is
+  refused (exit 5).
 - The skill says where an agent may file: only into a store someone collects. In a sandbox
   with no word on collection it lists its asks in the report or pull request text and does
   not run `ask init`. The skill and the README carry a recipe for filing over ssh that
@@ -58,8 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ask unsubscribe <id> <subscription-id>` store and remove a subscription: "when this item
   is resolved, closed or reopened, run this handler". A handler is an executable at
   `~/.config/ask/callbacks/<name>` on the host where the store lives. Subscriptions live in
-  `.ask/subs/<id>.json`; `ask show` lists them, `ask harvest` carries them with their item,
-  and the Item schema, `ask show --json` and the MCP tools are unchanged. `subscribe` exits 8
+  `.ask/subs/<id>.json`; `ask show` lists them, `ask harvest --full` carries them with their
+  item, and the Item schema, `ask show --json` and the MCP tools are unchanged. `subscribe` exits 8
   when the item is already resolved and the subscription names `resolve` (stored anyway),
   6 for an identical subscription, 2 for a closed item.
 - A status change runs the handlers subscribed to it: `resolve` for open to resolved, `close`
@@ -86,8 +90,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `missed: <event> at <time> by a build that does not fire; not retried` when the item was
   resolved or closed after the subscription was added and no fire was recorded for it. It
   never prints a handler's output. `ask show --json` is unchanged.
-- `ask harvest` carries an item's fire record with it, as it carries its subscriptions, and
-  `--clean` removes the source copy.
+- `ask harvest --full` carries an item's fire record with it, as it carries its subscriptions,
+  and `--clean` removes the source copy.
 - Docs for callbacks: spec §14 (the subs file, the handler contract, firing, the fire record,
   the reads, exit code 8), `docs/callbacks.md` (how to write a handler) and the new
   `ask help callbacks` topic.
@@ -113,6 +117,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   repair and adopts the existing items.
 
 ### Changed
+- **`ask harvest` with no mode flag imports only the text of open items.** It used to copy
+  everything, so a subscription in the source ran a handler on this host. An orchestrator
+  that harvests a same-host worktree and needs its verifiers, recipients, subscriptions, fire
+  records or items that are no longer open must now pass `--full`. Without it those parts are
+  named on stderr and dropped (`--clean` then deletes them with the source item), items not
+  open stay in the source, `filed_by` starts with `untrusted:`, and `--json` has two more
+  keys, `skipped` and `verifiers_removed`. An item an earlier build already delivered is
+  listed under `differs` (`filed_by`) when it is harvested again without `--full`, and
+  `--clean` keeps it.
 - `ask harvest` can be run again. An item delivered before (same id, same `created_at`) is
   named under `already_delivered` and not copied again, exit 0; it used to refuse the whole
   run as an id collision. An item is now written after its subscriptions and fire record,
@@ -136,6 +149,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a human's inbox.
 
 ### Fixed
+- `ask harvest` does not follow or wait on a source file that is not a plain file. With a
+  source `.ask` that was a symlink to another store, `--clean` deleted that store's items; a
+  dangling `.lock` symlink created a file outside the source; and a FIFO as `config.json` or
+  an item blocked forever. A symlink, FIFO or device as the source's `.ask`, `config.json`,
+  `.lock`, or an item, subs or fires file is now refused with or without `--full` (exit 5,
+  nothing copied or removed). A source item or subs file that is a symlink used to be read.
 - Every verb refuses an argument it does not take (exit 2, naming it, nothing written).
   Extra arguments were ignored, and often the flags after them: `ask new t --json true
   --urgency blocker` filed an ask titled "true" at normal urgency, and `ask harvest --clean
@@ -164,7 +183,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `result` line landed in the source store afterwards (with `--clean`, re-creating
   `.ask/fires/<id>.jsonl` there holding just that line). In the target the fire read
   "started, no result after <age> (it died; it is not retried)" for a handler that had
-  finished. Harvest now refuses, exit 5 with nothing written to either store, while any
+  finished. `--full` now refuses, exit 5 with nothing written to either store, while any
   source item has a fire with no result line that started less than 90 seconds ago (the
   60-second handler timeout plus the kill, the same window `ask show` uses for "it is
   running"); the message names the item, the fire and the handler. Retry once the handler

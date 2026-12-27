@@ -118,7 +118,8 @@ Rules:
   reported in the same message as a collision or unreadable items.
   The target's `subs/` is checked the same way against the subs file
   (`subs/<id>.json`) of every source item to be copied that has
-  subscriptions, the only subs files a harvest writes; such an entry is named with its
+  subscriptions, the only subs files a harvest writes, and only with
+  `--full` (§14.7); such an entry is named with its
   directory (`subs/ASK-AAAB.json`) in that same message. A source item
   with no subscriptions is not checked against `subs/`.
   A store's own `subs/` gets the same care outside `harvest`: when it
@@ -237,17 +238,19 @@ Invoking with an id but no field flag is a validation error (exit 2) — `ask up
   "harvested":         ["ask-3c89"],
   "already_delivered": ["ask-7ecd", "ask-91af"],
   "differs":           ["ask-91af"],
-  "cleaned":           true
+  "cleaned":           true,
+  "skipped":           ["ask-aaa1"],
+  "verifiers_removed": [{"id": "ask-3c89", "command": "true"}]
 }
 ```
 
-The three lists are sorted by id and always arrays, `[]` when empty, never `null`. `differs` is a subset of `already_delivered`. `cleaned` says that `--clean` was given and its pass ran; the source files of the ids in `differs` are still there.
+The lists are sorted by id and always arrays, `[]` when empty, never `null`. `cleaned` says that `--clean` was given and its pass ran; the source files of the ids in `differs` are still there.
 
-With `--untrusted` (§14.7.2) three things are added, and without it none of them appears:
+Three things belong to the text-only import (§14.7.2), the default, which `--untrusted` names. With `--full` none of them appears, the object ends at `cleaned`, and `differs` is a subset of `already_delivered`:
 
 - Without `--json`, a last line `skipped <n> item(s) not open in <path>: <ids>` when any item was skipped. `nothing to harvest` is printed only when nothing was skipped either.
-- The JSON object has two more keys, always arrays: `"skipped": ["ask-aaa1"]`, and `"verifiers_removed": [{"id": "ask-3c89", "command": "true"}]`. `command` is cleaned as text is for the terminal: characters that are not printable are spaces, and it is cut after 4096 characters with `...`.
-- In both forms stderr names what was left out of each item that was not skipped, `ask harvest: <id>: verifier not imported: <command>` and `ask harvest: <id>: not imported: <parts>`, the parts being `recipient <value>`, the resolution fields that were set, `subscriptions` and `fire record`. An id under `differs` that this run imported gets `ask harvest: <id> was imported without all its source copy holds (<what>); source files kept`; so with this flag `differs` can also name an id under `harvested`.
+- The JSON keys `skipped` and `verifiers_removed`. `command` is cleaned as text is for the terminal: characters that are not printable are spaces, and it is cut after 4096 characters with `...`.
+- In both forms stderr names what was left out of each item that was not skipped, `ask harvest: <id>: verifier not imported: <command>` and `ask harvest: <id>: not imported: <parts>`, the parts being `recipient <value>`, the resolution fields that were set, `subscriptions` and `fire record`. An id under `differs` that this run imported gets `ask harvest: <id> was imported without all its source copy holds (<what>); source files kept`; so `differs` can also name an id under `harvested`.
 
 ### 1.9 `ask version`
 
@@ -281,7 +284,7 @@ The full taxonomy. Every CLI invocation returns exactly one of these.
 | Code | Meaning | Examples |
 |---|---|---|
 | `0` | Success | normal completion of any verb |
-| `2` | Validation error | bad flag, missing required arg, an argument the verb does not take, title >200 chars, urgency not in set, invalid transition (e.g. `resolve` on a `closed` item), unknown subcommand, unknown help topic, attempt to set `verifier.type` to a reserved-but-unimplemented value (`url`, `mcp`), `ask subscribe` on a `closed` item or with a handler that is not installed (§14.2), `ask harvest` without `--from` or from the current store itself (§14.7) |
+| `2` | Validation error | bad flag, missing required arg, an argument the verb does not take, title >200 chars, urgency not in set, invalid transition (e.g. `resolve` on a `closed` item), unknown subcommand, unknown help topic, attempt to set `verifier.type` to a reserved-but-unimplemented value (`url`, `mcp`), `ask subscribe` on a `closed` item or with a handler that is not installed (§14.2), `ask harvest` without `--from`, with both `--full` and `--untrusted`, or from the current store itself (§14.7) |
 | `3` | Not found | id prefix matches zero items |
 | `4` | Ambiguous id prefix | id prefix matches >1 items |
 | `5` | I/O / disk error | cannot read/write `.ask/`, corrupt `config.json` (§7), an item file that is corrupt or carries a `schema_version` other than `"1"` (§1.1.1) when a verb addresses that item (`ask list` skips it with a warning and exits `5` only if no item was readable, or if `--strict` was given and any item was skipped, §7.2), a refused `ask harvest` (§14.7), atomic-rename failure, no `.ask/` present when one is required (run `ask init` first) |
@@ -897,7 +900,7 @@ The contract a handler author can rely on:
 - **At most once.** A change fires each subscription that names it once. A handler is never retried: not after a non-zero exit, not after a timeout, not when it could not be started, not when the host went down while it ran. Nothing delivers a fire later.
 - **It cannot touch the write.** The item was saved before any handler was started, and the command that changed it has not waited. Nothing a handler does, or fails to do, changes that command's exit code, its output, or its MCP result.
 - **60 seconds.** At the timeout the handler's process group is sent SIGTERM, and SIGKILL 2 seconds later, so what the handler started goes with it. A handler that needs longer starts its own detached work and returns.
-- **Output is stored and shown. Never print a secret.** The last 4096 bytes a handler writes to stdout and stderr go into the fire record (§14.5), a file in the store, and `ask fires` prints them to anyone who can read the store. `ask harvest` carries them to another store.
+- **Output is stored and shown. Never print a secret.** The last 4096 bytes a handler writes to stdout and stderr go into the fire record (§14.5), a file in the store, and `ask fires` prints them to anyone who can read the store. `ask harvest --full` carries them to another store.
 - **Its own settings live elsewhere.** Every file in the callbacks directory is a handler, so a handler keeps configuration and credentials out of it. The convention is `~/.config/ask/callback-config/<name>.env`, mode 0600, read by the handler itself. ask neither reads nor creates it.
 
 ### 14.4 Firing
@@ -1020,9 +1023,20 @@ missed: <event> at <time> by a build that does not fire; not retried
 
 ### 14.7 `ask harvest`
 
-`ask harvest` copies, for each source item the target does not hold yet: its subs file if it has subscriptions, its fire record if it has one, and then the item. Of the record it carries the record lines (§14.5) as they were written and no other line. With `--clean` the source files of every item the target then fully holds (§14.7.1) are removed after every copy has succeeded. Without the record, a harvested item whose handler ran would meet the `missed` rule in the target store.
+`ask harvest --from <path>` brings the items of another store into the current one, in one of two ways:
 
-Three mistakes in the command exit `2` with nothing written to either store: `--from` missing or empty; a source that is the current store; and any argument that is not a flag, `ask harvest: unexpected argument "<arg>"` (§2).
+| Flag | What arrives |
+|---|---|
+| none, or `--untrusted`, which names the default and changes nothing | the text of the source's `open` items, and nothing a program acts on: no subscription, fire record, verifier or recipient (§14.7.2) |
+| `--full` | every item as it is, whatever its status, with its verifier, recipient, resolution, subscriptions and fire record |
+
+`--full` is for a source whose content the caller trusts, such as a worktree on the same host whose agent runs as the same user: a subscription in the source then runs a handler on this host at the next resolve. A source is trusted or not by the caller's word alone; harvest does not guess. §14.7.1 and the rest of this section hold for both, except that whatever concerns subscriptions and fire records arises only with `--full`, because the default never opens either file.
+
+With `--full`, harvest copies for each source item the target does not hold yet: its subs file if it has subscriptions, its fire record if it has one, and then the item. Of the record it carries the record lines (§14.5) as they were written and no other line. With `--clean` the source files of every item the target then fully holds (§14.7.1) are removed after every copy has succeeded. Without the record, a harvested item whose handler ran would meet the `missed` rule in the target store.
+
+Four mistakes in the command exit `2` with nothing written to either store: `--from` missing or empty; `--full` together with `--untrusted`; a source that is the current store; and any argument that is not a flag, `ask harvest: unexpected argument "<arg>"` (§2).
+
+**The shape of the source's files is not trusted, whatever the flag.** The source's `.ask` must itself be a directory, and an item, subs, fires, lock or `config.json` file in it must be a regular file. A symlink, a FIFO, a device or anything else in its place refuses the run (exit `5`, nothing copied or removed). It is refused by its kind, before it is opened, so none of them blocks the run. Every access goes through the open `.ask` directory, and a symlink that appears in it after the check is not followed out of it: nothing outside the source's `.ask/` is read, created, written or removed. `--from` itself is the caller's and may lead through symlinks. `config.json` has to be there. `--full` also requires it to parse, as every verb run in that store does; the default does not read it, since harvest uses nothing in it.
 
 The all-or-nothing rule of §1.1.1 covers the two new files: a source subs file or fire record that cannot be read, and a target file in `subs/` or `fires/` whose name differs from a source file's only in case, each refuse the whole harvest before anything is written.
 
@@ -1056,11 +1070,11 @@ An already-delivered item is listed under `differs` too, on every run and with o
 
 `--clean` never removes the source files of an item under `differs`; someone who has looked removes them by hand. It removes the source files of every other item, the item file last, so a removal that fails part-way is finished by the next run. A source still `open` whose item has since been resolved, verified or closed in the target is the normal case and no difference. Nor is a subscription or fire the target has and the source has not.
 
-Before it reads any item, harvest checks that the source's files are its own. If the source's `items/`, `subs/` or `fires/` is a symlink or not a directory, or is the same directory as any of the target's three (whichever path leads there), it exits `5` naming the directory, with nothing copied or removed, with or without `--clean`. Otherwise every item would read as already delivered and `--clean` would delete the target's only copy. A missing directory is fine, and a target directory may be a symlink to anywhere but the source's. A single source file that is a symlink or a hard link to the target's is not refused, since removing a link leaves the target's data in place; the exception is a fire record that is a symlink, which no read follows, so it counts as an unreadable source record.
+Before it reads any item, harvest checks that the source's files are its own. If the source's `items/`, `subs/` or `fires/` is a symlink or not a directory, or is the same directory as any of the target's three (whichever path leads there), it exits `5` naming the directory, with nothing copied or removed, with or without `--clean`. Otherwise every item would read as already delivered and `--clean` would delete the target's only copy. A missing directory is fine, and a target directory may be a symlink to anywhere but the source's. A single source file that is a hard link to the target's is not refused, since removing a link leaves the target's data in place; one that is a symlink is, as §14.7 says.
 
-#### 14.7.2 `--untrusted`
+#### 14.7.2 The default: text only
 
-For a source that something not trusted may have written, such as a tree that came back from a sandbox. It imports an item's text and nothing that a program acts on. Without the flag harvest is as §14.7 and §14.7.1 say. A source is trusted or not by the caller's word alone; harvest does not guess.
+Without `--full`, harvest takes the source for one that something not trusted may have written, such as a tree that came back from a sandbox. It imports an item's text and nothing that a program acts on. `--untrusted` says the same by name, for a caller that wants its command to state it; the behaviour and the output are identical.
 
 **What is imported.** The item is built from this list and no other field is carried, so a field added to the schema later is not imported until it is added here.
 
@@ -1075,11 +1089,11 @@ For a source that something not trusted may have written, such as a tree that ca
 
 The subs file and the fire record are looked for by name and never opened, so what they hold cannot matter, and a fire that is still running does not refuse the run. The verifier is reported so that a caller who has read it can restore it with `ask update --verifier`.
 
-**What refuses the run** (exit `5`, nothing copied or removed, every item named), beside what §14.7 and §14.7.1 list: a title, a `blocks` ref or a link outside the limits of §1.1, by the validators `ask new` and `ask_new` use, on an item of any status; an item file over 64 MiB, which is more than `ask new` can write; and an item, subs, fires, lock or `config.json` file that is a symlink, a FIFO, a device or anything but a regular file. So does a source `.ask` that is not itself a directory. Each of these is refused by its kind, before it is opened, so none of them blocks the run. Every access goes through the open `.ask` directory, and a symlink that appears in it after the check is not followed out of it: nothing outside the source's `.ask/` is read, created, written or removed. `--from` itself is the caller's and may lead through symlinks. `config.json` has to be there and is not read, since harvest uses nothing in it.
+**What refuses the run** (exit `5`, nothing copied or removed, every item named), beside what §14.7 and §14.7.1 list: a title, a `blocks` ref or a link outside the limits of §1.1, by the validators `ask new` and `ask_new` use, on an item of any status; and an item file over 64 MiB, which is more than `ask new` can write.
 
 **Items that are not `open`** are listed under `skipped`. They are not imported, not compared with the target and never removed from the source.
 
-**Redelivery** is §14.7.1 with one change: what is compared with the target is the item as this flag would import it. `verifier` and `recipient` are not compared, because they are never carried: a verifier restored at the inbox is no difference. An item delivered earlier without the flag is one, in `filed_by`.
+**Redelivery** is §14.7.1 with one change: what is compared with the target is the item as it would be imported. `verifier` and `recipient` are not compared, because they are never carried: a verifier restored at the inbox is no difference. An item delivered earlier by `--full`, or by a build of ask from before this was the default, is one, in `filed_by`.
 
 **`--clean`** removes the source files of every imported or already-delivered item, a subs file and a fire record included, because the run names them on stderr after the last copy and before the first removal. It keeps the item, listed under `differs`, when the source holds text that is neither in the target nor printed exactly: a difference of §14.7.1; any resolution or verification field, which an open item has after a reopen; or a verifier or recipient that cleaning or cutting changed on its way to the output, such as a command of several lines.
 
