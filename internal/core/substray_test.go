@@ -85,7 +85,7 @@ func TestSubstrayHarvestRefusesCaseTwinInTargetSubs(t *testing.T) {
 		tgtBefore, srcBefore := substrayTree(t, tgt), substrayTree(t, src)
 
 		for _, clean := range []bool{false, true} {
-			res, err := Harvest(tgt, src, clean)
+			res, err := harvestFull(t, tgt, src, clean)
 			if !errors.Is(err, ErrStrayTarget) {
 				t.Fatalf("%s clean=%v: want ErrStrayTarget, got %+v, %v", stray, clean, res, err)
 			}
@@ -109,7 +109,7 @@ func TestSubstrayHarvestOnlyWrittenSubsRefuse(t *testing.T) {
 	substrayPlant(t, tgt, "ASK-CCCC.json")
 	src := harvestSeed(t, t.TempDir(), "01HXWORK0000000000000000B",
 		NewItem("ask-cccc", "no subscriptions", UrgencyNormal, StatusOpen, base))
-	if res, err := Harvest(tgt, src, false); err != nil || len(res.Harvested) != 1 {
+	if res, err := harvestFull(t, tgt, src, false); err != nil || len(res.Harvested) != 1 {
 		t.Fatalf("a stray no subs file would be written over must not refuse: %+v, %v", res, err)
 	}
 	if b, err := os.ReadFile(filepath.Join(tgt.Root(), subsSubdir, "ASK-CCCC.json")); err != nil || string(b) != "hand-placed\n" {
@@ -124,7 +124,7 @@ func TestSubstrayHarvestOnlyWrittenSubsRefuse(t *testing.T) {
 		NewItem("ask-eeee", "subs twin", UrgencyNormal, StatusOpen, base))
 	substraySubscribe(t, src2, "ask-eeee")
 	tgtBefore, srcBefore := substrayTree(t, tgt), substrayTree(t, src2)
-	_, err := Harvest(tgt, src2, true)
+	_, err := harvestFull(t, tgt, src2, true)
 	if !errors.Is(err, ErrStrayTarget) || !errors.Is(err, ErrIDCollision) {
 		t.Fatalf("want ErrStrayTarget and ErrIDCollision together, got %v", err)
 	}

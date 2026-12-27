@@ -49,7 +49,7 @@ func rerunWrite(t *testing.T, s *FileStore, rel, content string) {
 
 func rerunHarvest(t *testing.T, tgt, src *FileStore, clean bool) *HarvestResult {
 	t.Helper()
-	res, err := Harvest(tgt, src, clean)
+	res, err := harvestFull(t, tgt, src, clean)
 	if err != nil {
 		t.Fatalf("Harvest(clean=%v): %v", clean, err)
 	}
@@ -230,7 +230,7 @@ func TestHarvestRefusesUnreadableTargetItem(t *testing.T) {
 	rerunWrite(t, tgt, "items/"+rerunID+".json", "{not json")
 	tgtBefore, srcBefore := substrayTree(t, tgt), substrayTree(t, src)
 	for _, clean := range []bool{false, true} {
-		_, err := Harvest(tgt, src, clean)
+		_, err := harvestFull(t, tgt, src, clean)
 		if !errors.Is(err, ErrUnreadableTarget) || !strings.Contains(err.Error(), rerunID) {
 			t.Fatalf("clean=%v: got %v, want ErrUnreadableTarget naming %s", clean, err, rerunID)
 		}
@@ -251,7 +251,7 @@ func TestHarvestFailedCopyLeavesNoItemAndRetries(t *testing.T) {
 			if err := os.MkdirAll(filepath.Join(dir, "x"), 0o755); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := Harvest(tgt, src, true); err == nil {
+			if _, err := harvestFull(t, tgt, src, true); err == nil {
 				t.Fatal("the harvest went through a directory in the way")
 			}
 			if ids, err := tgt.ListIDs(); err != nil || len(ids) != 0 {
@@ -346,7 +346,7 @@ func TestHarvestFailedCleanIsFinishedByRerun(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root removes files from a read-only directory")
 	}
-	if _, err := Harvest(tgt, src, true); err == nil {
+	if _, err := harvestFull(t, tgt, src, true); err == nil {
 		t.Fatal("the clean went through a read-only directory")
 	}
 	if ids, _ := src.ListIDs(); !equalStrings(ids, []string{rerunID}) {
@@ -408,7 +408,7 @@ func TestHarvestRefusesSharedDirectories(t *testing.T) {
 				tc.setup(t, tgt, src)
 				tgtBefore, srcBefore := rerunRead(t, tgt), rerunRead(t, src)
 				for _, clean := range []bool{false, true} {
-					_, err := Harvest(tgt, src, clean)
+					_, err := harvestFull(t, tgt, src, clean)
 					if !errors.Is(err, ErrSharedDirs) || !strings.Contains(err.Error(), tc.want) {
 						t.Errorf("clean=%v: got %v, want ErrSharedDirs saying %q", clean, err, tc.want)
 					}
@@ -440,9 +440,9 @@ func rerunRead(t *testing.T, s *FileStore) [3]string {
 	return out
 }
 
-// A single source file that is a link to the target's: --clean removes the
-// link and the target keeps its data. (A fires file that is a symlink is
-// refused by the read.) The other way round, a target file that is a
+// A single source file that is a hard link to the target's: --clean removes
+// the link and the target keeps its data. One that is a symlink refuses the
+// run. The other way round, a target file that is a
 // symlink to the source's, removing the source would leave the target
 // nothing, so the source is kept.
 func TestHarvestCleanLinkedFiles(t *testing.T) {
@@ -455,7 +455,7 @@ func TestHarvestCleanLinkedFiles(t *testing.T) {
 			refused, differ bool
 		}{
 			{name: "source hard link", link: os.Link},
-			{name: "source symlink", link: os.Symlink, refused: strings.HasPrefix(rel, "fires/")},
+			{name: "source symlink", link: os.Symlink, refused: true},
 			{name: "target hard link", link: os.Link, fromTarget: true},
 			{name: "target symlink", link: os.Symlink, fromTarget: true, differ: true},
 		} {
@@ -474,13 +474,13 @@ func TestHarvestCleanLinkedFiles(t *testing.T) {
 				}
 				tgtBefore, srcBefore := rerunRead(t, tgt), rerunRead(t, src)
 
-				res, err := Harvest(tgt, src, true)
+				res, err := harvestFull(t, tgt, src, true)
 				if got := rerunRead(t, tgt); got != tgtBefore {
 					t.Fatalf("the target lost data: now %q, was %q", got, tgtBefore)
 				}
 				if tc.refused {
-					if !errors.Is(err, ErrUnreadableSource) {
-						t.Fatalf("got %v, want ErrUnreadableSource", err)
+					if !errors.Is(err, ErrUnreadableSource) || !errors.Is(err, ErrUnsafeSource) {
+						t.Fatalf("got %v, want ErrUnreadableSource for ErrUnsafeSource", err)
 					}
 				} else if err != nil {
 					t.Fatal(err)

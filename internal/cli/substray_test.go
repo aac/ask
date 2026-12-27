@@ -39,8 +39,8 @@ func TestSubstrayHarvestAcceptance(t *testing.T) {
 
 	inDir(t, tgt)
 	for _, args := range [][]string{
-		{"harvest", "--from", src},
-		{"harvest", "--from", src, "--clean"},
+		{"harvest", "--from", src, "--full"},
+		{"harvest", "--from", src, "--full", "--clean"},
 	} {
 		code, stdout, stderr := idguardRun(t, args...)
 		if code != 5 {

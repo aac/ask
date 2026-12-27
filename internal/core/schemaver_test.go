@@ -174,7 +174,7 @@ func TestSchemaverHarvestRefusesAndKeepsSource(t *testing.T) {
 	want := schemaverItemJSON("ask-0002", `"schema_version":"2",`)
 	p := schemaverWriteRaw(t, src, "ask-0002", want)
 
-	if _, err := Harvest(tgt, src, true); !errors.Is(err, ErrUnsupportedSchemaVersion) {
+	if _, err := harvestFull(t, tgt, src, true); !errors.Is(err, ErrUnsupportedSchemaVersion) {
 		t.Fatalf("Harvest: want ErrUnsupportedSchemaVersion, got %v", err)
 	}
 	got, err := os.ReadFile(p)

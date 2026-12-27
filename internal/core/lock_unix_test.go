@@ -166,7 +166,7 @@ func TestHarvestTakesBothLocks(t *testing.T) {
 		if err != nil {
 			t.Fatalf("take %s lock: %v", tc.name, err)
 		}
-		_, err = Harvest(target, source, true)
+		_, err = harvestFull(t, target, source, true)
 		lock.Unlock()
 		if !errors.Is(err, ErrStoreLocked) {
 			t.Fatalf("Harvest with the %s lock held: err = %v, want ErrStoreLocked", tc.name, err)
@@ -179,7 +179,7 @@ func TestHarvestTakesBothLocks(t *testing.T) {
 		}
 	}
 
-	res, err := Harvest(target, source, true)
+	res, err := harvestFull(t, target, source, true)
 	if err != nil {
 		t.Fatalf("Harvest with both locks free: %v", err)
 	}

@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -16,11 +17,11 @@ import (
 // imports text and nothing a program acts on, reaches no file outside the
 // source, and deletes no source text that the target or the report lacks.
 
-func untrustedOpen(t *testing.T, src *FileStore) *UntrustedSource {
+func untrustedOpen(t *testing.T, src *FileStore) *HarvestSource {
 	t.Helper()
-	u, err := OpenUntrustedSource(filepath.Dir(src.Root()))
+	u, err := OpenHarvestSource(filepath.Dir(src.Root()))
 	if err != nil {
-		t.Fatalf("OpenUntrustedSource: %v", err)
+		t.Fatalf("OpenHarvestSource: %v", err)
 	}
 	t.Cleanup(u.Close)
 	return u
@@ -275,9 +276,9 @@ func TestHarvestUntrustedNeverOpensSubsOrFires(t *testing.T) {
 	}
 }
 
-// A source whose files are not plain files is refused at once, with
-// nothing outside it created, written or read.
-func TestHarvestUntrustedRefusesHostileTree(t *testing.T) {
+// A source whose files are not plain files is refused at once by either
+// harvest, with nothing outside it created, written, removed or read.
+func TestHarvestRefusesHostileTree(t *testing.T) {
 	item := "items/" + rerunID + ".json"
 	replace := func(t *testing.T, p string, make func(p string) error) {
 		t.Helper()
@@ -295,89 +296,122 @@ func TestHarvestUntrustedRefusesHostileTree(t *testing.T) {
 	for _, tc := range []struct {
 		name, want string
 		plant      func(t *testing.T, ask, outside string)
+		textOnly   bool // the full copy has no such rule
 	}{
 		{"item symlink", "is a symlink", func(t *testing.T, ask, outside string) {
 			replace(t, filepath.Join(ask, item), linkTo(filepath.Join(outside, "item.json")))
-		}},
+		}, false},
 		{"item symlink to a device", "is a symlink", func(t *testing.T, ask, _ string) {
 			replace(t, filepath.Join(ask, item), linkTo("/dev/zero"))
-		}},
-		{"item FIFO", "is a FIFO", func(t *testing.T, ask, _ string) { replace(t, filepath.Join(ask, item), fifo) }},
+		}, false},
+		{"item FIFO", "is a FIFO", func(t *testing.T, ask, _ string) { replace(t, filepath.Join(ask, item), fifo) }, false},
 		{"item too large", "is larger than", func(t *testing.T, ask, _ string) {
 			if err := os.Truncate(filepath.Join(ask, item), MaxUntrustedItemSize+1); err != nil {
 				t.Fatal(err)
 			}
-		}},
+		}, true},
 		{"items symlink", "source .ask/items is a symlink", func(t *testing.T, ask, outside string) {
 			replace(t, filepath.Join(ask, "items"), linkTo(outside))
-		}},
+		}, false},
 		{"items FIFO", "source .ask/items is not a directory", func(t *testing.T, ask, _ string) {
 			replace(t, filepath.Join(ask, "items"), fifo)
-		}},
+		}, false},
 		{"subs file FIFO", "is a FIFO", func(t *testing.T, ask, _ string) {
 			replace(t, filepath.Join(ask, "subs", rerunID+".json"), fifo)
-		}},
+		}, false},
+		{"subs file symlink", "is a symlink", func(t *testing.T, ask, outside string) {
+			replace(t, filepath.Join(ask, "subs", rerunID+".json"), linkTo(filepath.Join(outside, "subs.json")))
+		}, false},
+		{"subs file symlink to nothing", "is a symlink", func(t *testing.T, ask, outside string) {
+			replace(t, filepath.Join(ask, "subs", rerunID+".json"), linkTo(filepath.Join(outside, "created")))
+		}, false},
+		{"subs symlink", "source .ask/subs is a symlink", func(t *testing.T, ask, outside string) {
+			replace(t, filepath.Join(ask, "subs"), linkTo(outside))
+		}, false},
+		{"fire record FIFO", "is a FIFO", func(t *testing.T, ask, _ string) {
+			replace(t, filepath.Join(ask, "fires", rerunID+".jsonl"), fifo)
+		}, false},
+		{"fire record symlink", "is a symlink", func(t *testing.T, ask, outside string) {
+			replace(t, filepath.Join(ask, "fires", rerunID+".jsonl"), linkTo(filepath.Join(outside, "fires.jsonl")))
+		}, false},
+		{"fires symlink", "source .ask/fires is a symlink", func(t *testing.T, ask, outside string) {
+			replace(t, filepath.Join(ask, "fires"), linkTo(outside))
+		}, false},
 		{"lock symlink to nothing", "is a symlink", func(t *testing.T, ask, outside string) {
 			replace(t, filepath.Join(ask, ".lock"), linkTo(filepath.Join(outside, "created")))
-		}},
+		}, false},
 		{"lock symlink to a file", "is a symlink", func(t *testing.T, ask, outside string) {
 			replace(t, filepath.Join(ask, ".lock"), linkTo(filepath.Join(outside, "item.json")))
-		}},
-		{"lock FIFO", "is a FIFO", func(t *testing.T, ask, _ string) { replace(t, filepath.Join(ask, ".lock"), fifo) }},
+		}, false},
+		{"lock FIFO", "is a FIFO", func(t *testing.T, ask, _ string) { replace(t, filepath.Join(ask, ".lock"), fifo) }, false},
 		{"config symlink", "is a symlink", func(t *testing.T, ask, _ string) {
 			replace(t, filepath.Join(ask, "config.json"), linkTo("/dev/zero"))
-		}},
-		{"config FIFO", "is a FIFO", func(t *testing.T, ask, _ string) { replace(t, filepath.Join(ask, "config.json"), fifo) }},
+		}, false},
+		{"config FIFO", "is a FIFO", func(t *testing.T, ask, _ string) { replace(t, filepath.Join(ask, "config.json"), fifo) }, false},
 		{".ask symlink", "is a symlink", func(t *testing.T, ask, outside string) {
 			if err := os.Rename(ask, filepath.Join(outside, "store")); err != nil {
 				t.Fatal(err)
 			}
 			replace(t, ask, linkTo(filepath.Join(outside, "store")))
-		}},
-		{".ask FIFO", "is a FIFO", func(t *testing.T, ask, _ string) { replace(t, ask, fifo) }},
+		}, false},
+		{".ask FIFO", "is a FIFO", func(t *testing.T, ask, _ string) { replace(t, ask, fifo) }, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			tgt, src := untrustedStores(t)
-			outside := t.TempDir()
-			b, err := os.ReadFile(filepath.Join(src.Root(), item))
-			if err != nil {
-				t.Fatal(err)
+		for _, full := range []bool{false, true} {
+			if full && tc.textOnly {
+				continue
 			}
-			if err := os.WriteFile(filepath.Join(outside, "item.json"), b, 0o644); err != nil {
-				t.Fatal(err)
-			}
-			tc.plant(t, src.Root(), outside)
-			tgtBefore, outBefore := substrayTree(t, tgt), substrayTree(t, &FileStore{root: outside})
+			t.Run(fmt.Sprintf("%s, full=%v", tc.name, full), func(t *testing.T) {
+				tgt, src := untrustedStores(t)
+				outside := t.TempDir()
+				// Files that would do if a link to them were followed.
+				for name, rel := range map[string]string{
+					"item.json": item, "subs.json": "subs/" + rerunID + ".json", "fires.jsonl": "fires/" + rerunID + ".jsonl",
+				} {
+					b, err := os.ReadFile(filepath.Join(src.Root(), rel))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if err := os.WriteFile(filepath.Join(outside, name), b, 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				tc.plant(t, src.Root(), outside)
+				tgtBefore, outBefore := substrayTree(t, tgt), substrayTree(t, &FileStore{root: outside})
 
-			done := make(chan error, 1)
-			go func() {
-				u, err := OpenUntrustedSource(filepath.Dir(src.Root()))
-				if err == nil {
-					defer u.Close()
-					_, err = HarvestUntrusted(tgt, u, true, nil)
+				done := make(chan error, 1)
+				go func() {
+					s, err := OpenHarvestSource(filepath.Dir(src.Root()))
+					if err == nil {
+						defer s.Close()
+						if full {
+							_, err = Harvest(tgt, s, true)
+						} else {
+							_, err = HarvestUntrusted(tgt, s, true, nil)
+						}
+					}
+					done <- err
+				}()
+				select {
+				case err := <-done:
+					if err == nil || !strings.Contains(err.Error(), tc.want) {
+						t.Errorf("got %v, want an error with %q", err, tc.want)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("blocked")
 				}
-				done <- err
-			}()
-			select {
-			case err := <-done:
-				if err == nil || !strings.Contains(err.Error(), tc.want) {
-					t.Errorf("got %v, want an error with %q", err, tc.want)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("blocked")
-			}
-			substraySame(t, "target", tgtBefore, substrayTree(t, tgt))
-			substraySame(t, "outside", outBefore, substrayTree(t, &FileStore{root: outside}))
-		})
+				substraySame(t, "target", tgtBefore, substrayTree(t, tgt))
+				substraySame(t, "outside", outBefore, substrayTree(t, &FileStore{root: outside}))
+			})
+		}
 	}
 }
 
 // A directory of the source swapped for a symlink after the checks is not
 // followed out of it, neither to read nor to delete.
-func TestUntrustedSourceStaysInside(t *testing.T) {
+func TestHarvestSourceStaysInside(t *testing.T) {
 	_, src := untrustedStores(t)
 	u := untrustedOpen(t, src)
-	it, err := u.readSource(rerunID, rerunFiled)
+	it, err := u.readText(rerunID, rerunFiled)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -391,8 +425,11 @@ func TestUntrustedSourceStaysInside(t *testing.T) {
 	if ids, err := u.ListIDs(); err == nil {
 		t.Errorf("ListIDs followed the symlink: %v", ids)
 	}
-	if _, err := u.readSource(rerunID, rerunFiled); err == nil {
-		t.Error("readSource followed the symlink")
+	if _, err := u.readText(rerunID, rerunFiled); err == nil {
+		t.Error("readText followed the symlink")
+	}
+	if _, err := u.readFull(rerunID, rerunFiled); err == nil {
+		t.Error("readFull followed the symlink")
 	}
 	if err := u.removeSource(it); err == nil {
 		t.Error("removeSource reported success")
@@ -402,10 +439,10 @@ func TestUntrustedSourceStaysInside(t *testing.T) {
 	}
 }
 
-func TestOpenUntrustedSourceNoStore(t *testing.T) {
+func TestOpenHarvestSourceNoStore(t *testing.T) {
 	dir := t.TempDir()
 	for _, p := range []string{dir, filepath.Join(dir, "missing")} {
-		if _, err := OpenUntrustedSource(p); !errors.Is(err, ErrNotInitialized) {
+		if _, err := OpenHarvestSource(p); !errors.Is(err, ErrNotInitialized) {
 			t.Errorf("%s: %v", p, err)
 		}
 	}
@@ -414,7 +451,7 @@ func TestOpenUntrustedSourceNoStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stranded *StrandedStoreError
-	if _, err := OpenUntrustedSource(filepath.Dir(src.Root())); !errors.As(err, &stranded) || stranded.ItemCount != 1 {
+	if _, err := OpenHarvestSource(filepath.Dir(src.Root())); !errors.As(err, &stranded) || stranded.ItemCount != 1 {
 		t.Errorf("stranded store: %v", err)
 	}
 }
@@ -427,5 +464,21 @@ func TestHarvestUntrustedReasonIsBounded(t *testing.T) {
 	_, err := HarvestUntrusted(tgt, untrustedOpen(t, src), false, nil)
 	if !errors.Is(err, ErrUnreadableSource) || len(err.Error()) > 1000 || !strings.Contains(err.Error(), "invalid urgency") {
 		t.Errorf("got %.200v", err)
+	}
+}
+
+// The full copy fails on a source config.json that does not parse, as every
+// verb run in that store does; the text-only harvest uses nothing in it.
+func TestHarvestCorruptSourceConfig(t *testing.T) {
+	tgt, src := untrustedStores(t)
+	rerunWrite(t, src, configFile, "{not json")
+	if _, err := harvestFull(t, tgt, src, true); err == nil || !strings.Contains(err.Error(), "config.json corrupt") {
+		t.Errorf("full: %v", err)
+	}
+	if ids, _ := tgt.ListIDs(); len(ids) != 0 {
+		t.Errorf("the refused copy left %v", ids)
+	}
+	if res := untrustedHarvest(t, tgt, src, false); !equalStrings(res.Harvested, []string{rerunID}) {
+		t.Errorf("text only: %+v", res)
 	}
 }

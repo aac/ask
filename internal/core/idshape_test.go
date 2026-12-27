@@ -133,7 +133,7 @@ func TestIDShapeHarvestRefusesNonConformingSourceIDs(t *testing.T) {
 	p1 := idshapeWriteRaw(t, source, "ask-xyz1", "bad1")
 	p2 := idshapeWriteRaw(t, source, "ask-ddddd", "bad2")
 
-	_, err := Harvest(target, source, true)
+	_, err := harvestFull(t, target, source, true)
 	if !errors.Is(err, ErrUnreadableSource) || !errors.Is(err, ErrInvalidID) {
 		t.Fatalf("want ErrUnreadableSource wrapping ErrInvalidID, got %v", err)
 	}
@@ -170,7 +170,7 @@ func TestIDShapeHarvestCaseCollisionDoesNotOverwriteTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = Harvest(target, source, false)
+	_, err = harvestFull(t, target, source, false)
 	if !errors.Is(err, ErrUnreadableSource) || !errors.Is(err, ErrInvalidID) {
 		t.Fatalf("want ErrUnreadableSource wrapping ErrInvalidID, got %v", err)
 	}

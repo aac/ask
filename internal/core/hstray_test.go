@@ -64,7 +64,7 @@ func TestHstrayHarvestRefusesCaseTwinInTarget(t *testing.T) {
 		tgtBefore, srcBefore := hstrayFiles(t, tgt), hstrayFiles(t, src)
 
 		for _, clean := range []bool{false, true} {
-			res, err := Harvest(tgt, src, clean)
+			res, err := harvestFull(t, tgt, src, clean)
 			if !errors.Is(err, ErrStrayTarget) {
 				t.Fatalf("%s clean=%v: want ErrStrayTarget, got %+v, %v", stray, clean, res, err)
 			}
@@ -86,14 +86,14 @@ func TestHstrayHarvestOnlyTwinsRefuse(t *testing.T) {
 	strayPlant(t, tgt, "ASK-AAAB")
 	src := harvestSeed(t, t.TempDir(), "01HXWORK0000000000000000B",
 		NewItem("ask-cccc", "unrelated", UrgencyNormal, StatusOpen, base))
-	if res, err := Harvest(tgt, src, false); err != nil || len(res.Harvested) != 1 {
+	if res, err := harvestFull(t, tgt, src, false); err != nil || len(res.Harvested) != 1 {
 		t.Fatalf("unrelated stray must not refuse: %+v, %v", res, err)
 	}
 
 	src2 := harvestSeed(t, t.TempDir(), "01HXWORK0000000000000000C",
 		NewItem("ask-aaaa", "collides", UrgencyNormal, StatusOpen, base),
 		NewItem("ask-aaab", "twin", UrgencyNormal, StatusOpen, base))
-	_, err := Harvest(tgt, src2, true)
+	_, err := harvestFull(t, tgt, src2, true)
 	if !errors.Is(err, ErrStrayTarget) || !errors.Is(err, ErrIDCollision) {
 		t.Fatalf("want ErrStrayTarget and ErrIDCollision together, got %v", err)
 	}

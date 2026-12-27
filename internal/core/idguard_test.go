@@ -195,7 +195,7 @@ func TestIdguardHarvestTraversalIDTouchesNothing(t *testing.T) {
 	}
 	before := idguardTree(t, tmp)
 
-	res, err := Harvest(target, source, true)
+	res, err := harvestFull(t, target, source, true)
 	if err == nil {
 		t.Errorf("Harvest succeeded: %+v", res)
 	} else {
@@ -222,7 +222,7 @@ func TestIdguardHarvestMismatchCannotOverwriteTargetItem(t *testing.T) {
 	before := idguardTree(t, tmp)
 
 	for _, clean := range []bool{false, true} {
-		res, err := Harvest(target, source, clean)
+		res, err := harvestFull(t, target, source, clean)
 		if err == nil {
 			t.Errorf("clean=%v: Harvest succeeded: %+v", clean, res)
 		} else if !errors.Is(err, ErrIDMismatch) {

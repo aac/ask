@@ -508,7 +508,7 @@ func TestHarvestedItemDoesNotShowMissed(t *testing.T) {
 				t.Fatal(err)
 			}
 			dst.mustRun(0, "init")
-			args := []string{"harvest", "--from", src.proj}
+			args := []string{"harvest", "--from", src.proj, "--full"}
 			if clean {
 				args = append(args, "--clean")
 			}
@@ -564,7 +564,7 @@ func TestHarvestRefusesWhileAHandlerRuns(t *testing.T) {
 				t.Fatal(err)
 			}
 			dst.mustRun(0, "init")
-			args := []string{"harvest", "--from", src.proj}
+			args := []string{"harvest", "--from", src.proj, "--full"}
 			if clean {
 				args = append(args, "--clean")
 			}

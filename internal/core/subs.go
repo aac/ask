@@ -199,6 +199,11 @@ func (s *FileStore) checkSubsStray(id string) error {
 	if err != nil {
 		return fmt.Errorf("read %s dir: %w", subsSubdir, err)
 	}
+	return straySubsError(entries, id)
+}
+
+// straySubsError is checkSubsStray over the entries of a subs directory.
+func straySubsError(entries []os.DirEntry, id string) error {
 	names := make([]string, len(entries))
 	for i, e := range entries {
 		names[i] = e.Name()
@@ -228,11 +233,22 @@ func (s *FileStore) LoadSubs(id string) (*SubsFile, error) {
 	}
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return &SubsFile{SchemaVersion: SubsSchemaVersion, Item: id, Subscriptions: []Subscription{}}, nil
+		return emptySubs(id), nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read subscriptions of %s: %w", id, err)
 	}
+	return decodeSubs(id, b)
+}
+
+// emptySubs is what an item with no subs file has.
+func emptySubs(id string) *SubsFile {
+	return &SubsFile{SchemaVersion: SubsSchemaVersion, Item: id, Subscriptions: []Subscription{}}
+}
+
+// decodeSubs reads the bytes of the subs file <id>.json, by the rules
+// LoadSubs states.
+func decodeSubs(id string, b []byte) (*SubsFile, error) {
 	var f SubsFile
 	if err := json.Unmarshal(b, &f); err != nil {
 		return nil, fmt.Errorf("subscriptions of %s corrupt: %w", id, err)

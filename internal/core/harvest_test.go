@@ -32,6 +32,17 @@ func harvestSeed(t *testing.T, dir, projectID string, items ...*Item) *FileStore
 	return store
 }
 
+// harvestFull is the full copy from the store src.
+func harvestFull(t *testing.T, tgt, src *FileStore, clean bool) (*HarvestResult, error) {
+	t.Helper()
+	s, err := OpenHarvestSource(filepath.Dir(src.Root()))
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	return Harvest(tgt, s, clean)
+}
+
 // TestHarvestCopiesItemsToTarget is the primary acceptance test for
 // act-a587: items in source are copied into target with every field
 // preserved, and the source files remain untouched when clean=false.
@@ -54,7 +65,7 @@ func TestHarvestCopiesItemsToTarget(t *testing.T) {
 	)
 	target := harvestSeed(t, tgtDir, "01HXTARGET000000000000000B")
 
-	res, err := Harvest(target, source, false)
+	res, err := harvestFull(t, target, source, false)
 	if err != nil {
 		t.Fatalf("Harvest: %v", err)
 	}
@@ -101,7 +112,7 @@ func TestHarvestEmptySourceIsNoop(t *testing.T) {
 	source := harvestSeed(t, srcDir, "01HXSOURCE000000000000000A")
 	target := harvestSeed(t, tgtDir, "01HXTARGET000000000000000B")
 
-	res, err := Harvest(target, source, false)
+	res, err := harvestFull(t, target, source, false)
 	if err != nil {
 		t.Fatalf("Harvest empty: %v", err)
 	}
@@ -128,7 +139,7 @@ func TestHarvestCollisionAbortsPreflight(t *testing.T) {
 		&Item{ID: "ask-aaaa", Title: "tgt-already", Urgency: UrgencyNormal, Status: StatusOpen, CreatedAt: base.Add(-time.Second), Links: []Link{}},
 	)
 
-	_, err := Harvest(target, source, false)
+	_, err := harvestFull(t, target, source, false)
 	if !errors.Is(err, ErrIDCollision) {
 		t.Fatalf("expected ErrIDCollision, got %v", err)
 	}
@@ -159,7 +170,7 @@ func TestHarvestCleanRemovesSource(t *testing.T) {
 	)
 	target := harvestSeed(t, tgtDir, "01HXTARGET000000000000000B")
 
-	res, err := Harvest(target, source, true)
+	res, err := harvestFull(t, target, source, true)
 	if err != nil {
 		t.Fatalf("Harvest clean: %v", err)
 	}
@@ -184,7 +195,7 @@ func TestHarvestCleanRemovesSource(t *testing.T) {
 		t.Fatalf("source config.json should remain: %v", err)
 	}
 	// A re-harvest finds nothing.
-	res2, err := Harvest(target, source, true)
+	res2, err := harvestFull(t, target, source, true)
 	if err != nil {
 		t.Fatalf("second Harvest: %v", err)
 	}

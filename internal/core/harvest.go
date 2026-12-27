@@ -212,59 +212,22 @@ type harvestItem struct {
 	fires   []byte
 	running []string // fires whose handler may still be running
 
-	// Set for an item of an UntrustedSource only; item is then what is
-	// imported, not what the source holds.
+	files []string // the source files --clean removes, in order, the item last
+
+	// Set by a text-only harvest alone; item is then what is imported, not
+	// what the source holds.
 	untrusted   bool
 	skip        bool             // not open: not imported and not removed
 	verifier    *RemovedVerifier // left out
 	notImported []string         // what else was left out
 	unshown     []string         // left out, and not shown in full by the two above
-	files       []string         // the source files --clean removes, in order
-}
-
-// harvestSource is the store a harvest reads: a FileStore whose content is
-// taken as it is, or an UntrustedSource.
-type harvestSource interface {
-	lockable
-	// lstat is os.Lstat of a path inside the store's directory.
-	lstat(name string) (os.FileInfo, error)
-	ListIDs() ([]string, error)
-	// readSource reads one item and what comes with it, for validation.
-	readSource(id string, now time.Time) (harvestItem, error)
-	removeSource(it harvestItem) error
-}
-
-func (s *FileStore) lstat(name string) (os.FileInfo, error) {
-	return os.Lstat(filepath.Join(s.root, name))
-}
-
-// readSource reads the item with its subscriptions and fire record.
-func (s *FileStore) readSource(id string, now time.Time) (harvestItem, error) {
-	it, err := s.Load(id)
-	if err != nil {
-		return harvestItem{}, err
-	}
-	f, err := s.LoadSubs(id)
-	if err != nil {
-		return harvestItem{}, err
-	}
-	record, hasRecord, err := s.readFiresFile(id)
-	if err != nil {
-		return harvestItem{}, err
-	}
-	src := harvestItem{id: id, item: it, subs: f}
-	if hasRecord {
-		src.fires, _ = fireRecordLines(record)
-		src.running = runningFires(id, src.fires, now)
-	}
-	return src, nil
 }
 
 // checkHarvestDirs refuses, with ErrSharedDirs, a source whose files may
 // belong to the target (or to anyone else): each of its three directories
 // must be a real one, and none may be the same directory as any of the
 // target's, however either path leads there. A missing directory is fine.
-func checkHarvestDirs(target *FileStore, source harvestSource) error {
+func checkHarvestDirs(target *FileStore, source *HarvestSource) error {
 	subdirs := []string{itemsSubdir, subsSubdir, firesSubdir}
 	tgtDirs := map[string]os.FileInfo{}
 	for _, d := range subdirs {
@@ -506,39 +469,9 @@ func (s *FileStore) removeLeftover(subdir, name string) error {
 	return nil
 }
 
-// removeSource deletes a source item's files, the item last, so that a
-// delete that fails part-way leaves an item the next run finds and
-// finishes.
-func (s *FileStore) removeSource(it harvestItem) error {
-	subsPath, err := s.subsPath(it.id)
-	if err != nil {
-		return fmt.Errorf("cleanup source: %w", err)
-	}
-	if err := os.Remove(subsPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("cleanup source subscriptions %s: %w", it.id, err)
-	}
-	// Only a record that was read, and so is in the target, is removed.
-	if it.fires != nil {
-		firesPath, err := s.firesPath(it.id)
-		if err != nil {
-			return fmt.Errorf("cleanup source: %w", err)
-		}
-		if err := os.Remove(firesPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return fmt.Errorf("cleanup source fire record %s: %w", it.id, err)
-		}
-	}
-	path, err := s.itemPath(it.id)
-	if err != nil {
-		return fmt.Errorf("cleanup source: %w", err)
-	}
-	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("cleanup source %s: %w", it.id, err)
-	}
-	return nil
-}
-
-// Harvest copies every item from source that target does not hold yet
-// into target. It is the primitive
+// Harvest is the full copy, `ask harvest --full`: it copies every item from
+// source that target does not hold yet into target, with everything that
+// came with it. The default is HarvestUntrusted. It is the primitive
 // that lets an orchestrator surface asks filed in a worktree-dispatched
 // subagent's .ask/ (the source) into the main checkout's .ask/ (the
 // target) so the human sees them. Worktree .ask/ stores are independent
@@ -546,7 +479,10 @@ func (s *FileStore) removeSource(it harvestItem) error {
 // creates its own project_id.
 //
 // Behavior:
-//   - Directory check, before anything else: a source directory that is a
+//   - The source's content is taken as it is; the shape of its files is
+//     not. A symlink, a FIFO or a device where one of its files should be
+//     refuses the run (ErrUnsafeSource, see HarvestSource).
+//   - Directory check, before any item is read: a source directory that is a
 //     symlink, or is one of the target's own, refuses the run
 //     (ErrSharedDirs, see checkHarvestDirs).
 //   - Validation pass: every source item is Load'd via the canonical
@@ -599,13 +535,17 @@ func (s *FileStore) removeSource(it harvestItem) error {
 // and the last copy or delete.
 //
 // An empty source returns empty lists with no error.
-func Harvest(target, source *FileStore, clean bool) (*HarvestResult, error) {
-	return harvest(target, source, clean, nil)
+func Harvest(target *FileStore, source *HarvestSource, clean bool) (*HarvestResult, error) {
+	if err := source.checkConfigJSON(); err != nil {
+		return nil, err
+	}
+	return harvest(target, source, source.readFull, clean, nil)
 }
 
-// harvest is Harvest and HarvestUntrusted. beforeClean, when not nil, is
-// called once everything is copied and nothing is removed yet.
-func harvest(target *FileStore, source harvestSource, clean bool, beforeClean func(*HarvestResult)) (*HarvestResult, error) {
+// harvest is Harvest and HarvestUntrusted. read reads one source item and
+// what comes with it, for validation. beforeClean, when not nil, is called
+// once everything is copied and nothing is removed yet.
+func harvest(target *FileStore, source *HarvestSource, read func(id string, now time.Time) (harvestItem, error), clean bool, beforeClean func(*HarvestResult)) (*HarvestResult, error) {
 	unlock, err := lockStores(target, source)
 	if err != nil {
 		return nil, err
@@ -652,7 +592,7 @@ func harvest(target *FileStore, source harvestSource, clean bool, beforeClean fu
 				"%w: stray file in .ask/items/ not named for an id: %s.json", ErrInvalidID, id))
 			continue
 		}
-		src, err := source.readSource(id, now)
+		src, err := read(id, now)
 		if err != nil {
 			unreadable = append(unreadable, fmt.Errorf("%s: %w", id, err))
 			continue

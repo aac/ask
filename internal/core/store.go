@@ -155,7 +155,8 @@ func (s *FileStore) SaveConfig(cfg *ProjectConfig) error {
 // checkID refuses any id that is not exactly the shape NewID generates
 // (spec §1.1, `^ask-[0-9a-f]{4}$`): idPrefix followed by idHexLen
 // lowercase hex characters, nothing else. It is the check behind itemPath,
-// so Load, Save and harvest's delete all refuse anything else. The exact
+// so Load and Save refuse anything else, and harvest checks every source id
+// with it before it reads or deletes a file. The exact
 // shape is also the path-safety guarantee (no separator, dot or NUL can
 // appear), and lowercase-only is what keeps two ids from naming one file
 // on a case-insensitive filesystem (act-1e046d).

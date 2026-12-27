@@ -44,7 +44,7 @@ func TestHarvestRunningFire(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			_, err := Harvest(target, source, true)
+			_, err := harvestFull(t, target, source, true)
 			if !tc.refused {
 				if err != nil {
 					t.Fatalf("Harvest: %v", err)
@@ -87,7 +87,7 @@ func TestHarvestRunningFireHandlerNameIsKeptToItsLine(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(srcDir, ".ask", "fires", "ask-3c89.jsonl"), []byte(line), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := Harvest(target, source, false)
+	_, err := harvestFull(t, target, source, false)
 	if !errors.Is(err, ErrFireRunning) {
 		t.Fatalf("Harvest: %v, want ErrFireRunning", err)
 	}

@@ -87,7 +87,7 @@ func TestStrayHarvestReportsCollisionAndUnreadable(t *testing.T) {
 	strayPlant(t, src, "ASK-AAAB")
 
 	for _, clean := range []bool{false, true} {
-		_, err := Harvest(tgt, src, clean)
+		_, err := harvestFull(t, tgt, src, clean)
 		if !errors.Is(err, ErrIDCollision) || !errors.Is(err, ErrUnreadableSource) || !errors.Is(err, ErrInvalidID) {
 			t.Fatalf("clean=%v: want ErrIDCollision, ErrUnreadableSource and ErrInvalidID together, got %v", clean, err)
 		}
@@ -114,14 +114,14 @@ func TestStrayHarvestSingleProblemUnchanged(t *testing.T) {
 		NewItem("ask-aaaa", "target's", UrgencyNormal, StatusOpen, base.Add(-time.Second)))
 	src := harvestSeed(t, t.TempDir(), "01HXWORK0000000000000000B",
 		NewItem("ask-aaaa", "source's", UrgencyNormal, StatusOpen, base))
-	_, err := Harvest(tgt, src, false)
+	_, err := harvestFull(t, tgt, src, false)
 	if !errors.Is(err, ErrIDCollision) || errors.Is(err, ErrUnreadableSource) {
 		t.Errorf("collision only: got %v", err)
 	}
 
 	src2 := harvestSeed(t, t.TempDir(), "01HXWORK0000000000000000C")
 	strayPlant(t, src2, "ASK-AAAB")
-	_, err = Harvest(tgt, src2, false)
+	_, err = harvestFull(t, tgt, src2, false)
 	if errors.Is(err, ErrIDCollision) || !errors.Is(err, ErrUnreadableSource) {
 		t.Errorf("unreadable only: got %v", err)
 	}

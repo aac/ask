@@ -110,7 +110,7 @@ func (s *FileStore) mutateLocked(idOrPrefix string, now time.Time, fn func(it *I
 }
 
 // lockable is a store lockStores can lock: a FileStore, or the
-// UntrustedSource of a harvest.
+// HarvestSource of a harvest.
 type lockable interface {
 	Root() string
 	Lock() (*StoreLock, error)

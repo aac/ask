@@ -1,11 +1,16 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/aac/ask/internal/core"
 )
@@ -26,26 +31,138 @@ func untrustedPair(t *testing.T) (inbox, sbx *fireWorld) {
 }
 
 // docs/remote-asks.md R5: a subscription the source wrote runs nothing on
-// the host.
-func TestHarvestUntrustedRunsNoHandler(t *testing.T) {
+// the host, whether the default is named or not.
+func TestHarvestRunsNoHandlerByDefault(t *testing.T) {
+	for _, mode := range [][]string{nil, {"--untrusted"}} {
+		inbox, sbx := untrustedPair(t)
+		id := sbx.newItem("Approve the deploy")
+		sbx.subscribe(id, "resolve", "notify", "--arg", "channel=chosen-by-the-sandbox")
+
+		code, _, stderr := inbox.run(append([]string{"harvest", "--from", sbx.proj}, mode...)...)
+		if want := "ask harvest: " + id + ": not imported: subscriptions\n"; code != 0 || stderr != want {
+			t.Errorf("%v: exit %d, stderr %q, want %q", mode, code, stderr, want)
+		}
+		if show := inbox.mustRun(0, "show", id); strings.Contains(show, "notify") {
+			t.Errorf("%v: show lists the subscription:\n%s", mode, show)
+		}
+		inbox.mustRun(0, "resolve", id, "--note", "ok")
+		// A fire is recorded before resolve returns, so its absence is final.
+		for _, p := range []string{inbox.firesPath(id), filepath.Join(inbox.home, "ran")} {
+			if _, err := os.Lstat(p); !os.IsNotExist(err) {
+				t.Errorf("%v: %s exists (%v): a handler was fired", mode, p, err)
+			}
+		}
+	}
+}
+
+// R5 with --full: the subscription is carried, and runs its handler.
+func TestHarvestFullCarriesSubscriptions(t *testing.T) {
 	inbox, sbx := untrustedPair(t)
 	id := sbx.newItem("Approve the deploy")
 	sbx.subscribe(id, "resolve", "notify", "--arg", "channel=chosen-by-the-sandbox")
-
-	_, _, stderr := inbox.run("harvest", "--from", sbx.proj, "--untrusted")
-	if want := "ask harvest: " + id + ": not imported: subscriptions\n"; stderr != want {
-		t.Errorf("stderr %q, want %q", stderr, want)
-	}
-	if show := inbox.mustRun(0, "show", id); strings.Contains(show, "notify") {
-		t.Errorf("show lists the subscription:\n%s", show)
-	}
+	inbox.mustRun(0, "harvest", "--from", sbx.proj, "--full")
 	inbox.mustRun(0, "resolve", id, "--note", "ok")
-	// A fire is recorded before resolve returns, so its absence is final.
-	for _, p := range []string{inbox.firesPath(id), filepath.Join(inbox.home, "ran")} {
-		if _, err := os.Lstat(p); !os.IsNotExist(err) {
-			t.Errorf("%s exists (%v): a handler was fired", p, err)
+	inbox.waitResults(id, 1)
+	if b, err := os.ReadFile(filepath.Join(inbox.home, "ran")); err != nil || string(b) != "chosen-by-the-sandbox\n" {
+		t.Errorf("ran holds %q (%v)", b, err)
+	}
+}
+
+// A source whose files are not its own exits 5 with --full too. The rest of
+// the hostile shapes are in core's TestHarvestRefusesHostileTree.
+func TestHarvestFullRefusesUnsafeSource(t *testing.T) {
+	bin, _ := fireBinaries(t)
+	for _, tc := range []struct {
+		name  string
+		plant func(ask, other string) error
+	}{
+		{".ask symlinked to another store", func(ask, other string) error {
+			if err := os.RemoveAll(ask); err != nil {
+				return err
+			}
+			return os.Symlink(filepath.Join(other, ".ask"), ask)
+		}},
+		{"dangling .lock symlink", func(ask, other string) error {
+			_ = os.Remove(filepath.Join(ask, ".lock"))
+			return os.Symlink(filepath.Join(other, "created"), filepath.Join(ask, ".lock"))
+		}},
+		{"FIFO config", func(ask, _ string) error {
+			p := filepath.Join(ask, "config.json")
+			if err := os.Remove(p); err != nil {
+				return err
+			}
+			return syscall.Mkfifo(p, 0o644)
+		}},
+		{"FIFO item", func(ask, _ string) error {
+			return syscall.Mkfifo(filepath.Join(ask, "items", "ask-ffff.json"), 0o644)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			inbox, src, other := filepath.Join(root, "inbox"), filepath.Join(root, "src"), filepath.Join(root, "other")
+			at := time.Date(2026, 5, 15, 10, 0, 0, 0, time.UTC)
+			harvestSeedAt(t, inbox, "01HXMAIN0000000000000000A")
+			harvestSeedAt(t, src, "01HXWORK0000000000000000B", core.NewItem("ask-aaaa", "a", core.UrgencyNormal, core.StatusOpen, at))
+			harvestSeedAt(t, other, "01HXWORK0000000000000000C", core.NewItem("ask-bbbb", "b", core.UrgencyNormal, core.StatusOpen, at))
+			if err := tc.plant(filepath.Join(src, ".ask"), other); err != nil {
+				t.Fatal(err)
+			}
+			before := idguardTree(t, other)
+
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			c := exec.CommandContext(ctx, bin, "harvest", "--from", src, "--full", "--clean")
+			c.Dir, c.Env = inbox, append(os.Environ(), "HOME="+root)
+			out, _ := c.CombinedOutput()
+			if ctx.Err() != nil {
+				t.Fatal("blocked")
+			}
+			if code := c.ProcessState.ExitCode(); code != 5 || !strings.Contains(string(out), "unsafe source store") {
+				t.Errorf("exit %d, output %q", code, out)
+			}
+			idguardSameTree(t, before, idguardTree(t, other))
+			if left := harvestatomicSnapshot(t, inbox); len(left) != 0 {
+				t.Errorf("the inbox gained %v", harvestatomicNames(left))
+			}
+		})
+	}
+}
+
+// --untrusted names the default: same exit, same output, same item. With
+// --full it is refused before either store is touched.
+func TestHarvestModeFlags(t *testing.T) {
+	src := t.TempDir()
+	harvestSeedAt(t, src, "01HXWORK0000000000000000B")
+	inDir(t, src)
+	if code, _, errOut := subsRun(t, "new", "t", "--verifier", "true", "--recipient", "agent:x"); code != 0 {
+		t.Fatal(errOut)
+	}
+	type result struct {
+		code        int
+		out, errOut string
+		items       map[string]string
+	}
+	harvest := func(args ...string) result {
+		t.Helper()
+		inbox := t.TempDir()
+		harvestSeedAt(t, inbox, "01HXMAIN0000000000000000A")
+		inDir(t, inbox)
+		code, out, errOut := subsRun(t, append([]string{"harvest", "--from", src}, args...)...)
+		return result{code, out, errOut, harvestatomicSnapshot(t, inbox)}
+	}
+	for _, more := range [][]string{nil, {"--json"}} {
+		plain, named := harvest(more...), harvest(append([]string{"--untrusted"}, more...)...)
+		if plain.code != 0 || len(plain.items) != 1 || !reflect.DeepEqual(plain, named) {
+			t.Errorf("%v: no flag %+v\n--untrusted %+v", more, plain, named)
 		}
 	}
+
+	before := idguardTree(t, src)
+	got := harvest("--full", "--untrusted", "--clean")
+	if want := "ask harvest: --full and --untrusted are mutually exclusive\n"; got.code != 2 || got.out != "" || got.errOut != want || len(got.items) != 0 {
+		t.Errorf("both flags: %+v", got)
+	}
+	idguardSameTree(t, before, idguardTree(t, src))
 }
 
 // docs/remote-asks.md R6, and the third accept of act-2b5ab0.
@@ -84,7 +201,7 @@ func TestHarvestUntrustedAcceptance(t *testing.T) {
 		t.Errorf("imported %+v", it)
 	}
 
-	var got harvestUntrustedJSONOutput
+	var got harvestTextJSONOutput
 	if err := json.Unmarshal([]byte(inbox.mustRun(0, "harvest", "--from", sbx.proj, "--untrusted", "--clean", "--json")), &got); err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +238,7 @@ func TestHarvestUntrustedNamesBeforeItRemoves(t *testing.T) {
 	}
 }
 
-// The two lists are arrays with the flag and absent without it; what the
+// The two lists are arrays, and absent with --full; what the
 // source wrote reaches neither stream uncleaned; and a flag that parsing
 // did not reach is not ignored.
 func TestHarvestUntrustedCLIOutput(t *testing.T) {
@@ -133,8 +250,8 @@ func TestHarvestUntrustedCLIOutput(t *testing.T) {
 	if code != 0 || !strings.Contains(out, `"skipped": []`) || !strings.Contains(out, `"verifiers_removed": []`) {
 		t.Errorf("empty source: exit %d\n%s", code, out)
 	}
-	if _, out, _ := subsRun(t, "harvest", "--from", inbox, "--json"); strings.Contains(out, "skipped") || strings.Contains(out, "verifiers_removed") {
-		t.Errorf("without the flag:\n%s", out)
+	if _, out, _ := subsRun(t, "harvest", "--from", inbox, "--full", "--json"); !strings.Contains(out, `"harvested": []`) || strings.Contains(out, "skipped") || strings.Contains(out, "verifiers_removed") {
+		t.Errorf("with --full:\n%s", out)
 	}
 
 	if code, _, errOut := subsRun(t, "new", "t", "--verifier", "x\x1b[2J\u202ey", "--recipient", "a\x1b[2Jb"); code != 0 {

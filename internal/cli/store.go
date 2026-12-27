@@ -44,7 +44,7 @@ func storeErrExit(err error) int {
 }
 
 // openStoreCwd is openStore rooted at the current working directory — the
-// shape every verb but `harvest --from` needs.
+// shape every verb needs; a harvest's source is a core.HarvestSource.
 func openStoreCwd(verb string) (*core.FileStore, int) {
 	cwd, err := os.Getwd()
 	if err != nil {

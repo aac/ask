@@ -49,7 +49,7 @@ func TestSubsStrayHarvestSourceRefusesBeforeAnyWrite(t *testing.T) {
 		tgtBefore, srcBefore := substrayTree(t, tgt), substrayTree(t, src)
 
 		for _, clean := range []bool{false, true} {
-			res, err := Harvest(tgt, src, clean)
+			res, err := harvestFull(t, tgt, src, clean)
 			if err == nil {
 				t.Fatalf("%s clean=%v: harvest went through: %+v", stray, clean, res)
 			}

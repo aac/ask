@@ -1,11 +1,13 @@
 package core
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -25,28 +27,28 @@ const MaxUntrustedItemSize = 64 << 20
 // unreadable with, in characters.
 const maxReasonLen = 500
 
-// ErrUnsafeSource is returned for a file or directory of an untrusted
+// ErrUnsafeSource is returned for a file or directory of a harvest's
 // source that is not the plain kind it should be: a symlink, a FIFO, a
 // device. It is refused without being opened.
 var ErrUnsafeSource = errors.New("unsafe source store")
 
-// UntrustedSource is a store that something not trusted may have written,
-// opened to harvest from. Its content is not believed, and neither is the
-// shape of its files: every access goes through an os.Root, so that no
+// HarvestSource is a store opened to harvest from, by Harvest and by
+// HarvestUntrusted alike. Something not trusted may have written it, so the
+// shape of its files is not believed: every access goes through an os.Root, so that no
 // symlink in it, not even one put there meanwhile, leads to a file outside
 // its .ask/ directory being read, created or removed; and only regular
 // files are opened, so that none of them blocks.
-type UntrustedSource struct {
+type HarvestSource struct {
 	root string // path of the .ask/ directory, for messages and lock order
 	dir  *os.Root
 }
 
-// OpenUntrustedSource opens the store at projectRoot. projectRoot is the
+// OpenHarvestSource opens the store at projectRoot. projectRoot is the
 // caller's own word and may lead through symlinks; from .ask/ down nothing
 // may. It fails as OpenStore does on a directory that is no store
 // (ErrNotInitialized) or a stranded one (*StrandedStoreError). The
-// config.json has to be there and is not read: nothing in it is used.
-func OpenUntrustedSource(projectRoot string) (*UntrustedSource, error) {
+// config.json has to be there and is not read here (see checkConfigJSON).
+func OpenHarvestSource(projectRoot string) (*HarvestSource, error) {
 	notInitialized := fmt.Errorf("%w at %s (run 'ask init')", ErrNotInitialized, projectRoot)
 	// Stat first: opening a FIFO would block.
 	if fi, err := os.Stat(projectRoot); errors.Is(err, os.ErrNotExist) || err == nil && !fi.IsDir() {
@@ -75,7 +77,7 @@ func OpenUntrustedSource(projectRoot string) (*UntrustedSource, error) {
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", askPath, err)
 	}
-	s := &UntrustedSource{root: askPath, dir: dir}
+	s := &HarvestSource{root: askPath, dir: dir}
 	if err := s.checkConfig(projectRoot, notInitialized); err != nil {
 		s.Close()
 		return nil, err
@@ -83,7 +85,7 @@ func OpenUntrustedSource(projectRoot string) (*UntrustedSource, error) {
 	return s, nil
 }
 
-func (s *UntrustedSource) checkConfig(projectRoot string, notInitialized error) error {
+func (s *HarvestSource) checkConfig(projectRoot string, notInitialized error) error {
 	fi, err := s.dir.Lstat(configFile)
 	if errors.Is(err, os.ErrNotExist) {
 		if fi, err := s.dir.Lstat(itemsSubdir); err == nil && fi.IsDir() {
@@ -99,13 +101,28 @@ func (s *UntrustedSource) checkConfig(projectRoot string, notInitialized error) 
 	return s.checkRegular(configFile, fi)
 }
 
+// checkConfigJSON fails on a config.json that does not parse, as OpenStore
+// does. The full copy believes a store's content, and a store no other verb
+// can open is not one to copy from.
+func (s *HarvestSource) checkConfigJSON() error {
+	b, err := s.readFile(configFile, 0)
+	if err != nil {
+		return err
+	}
+	var cfg ProjectConfig
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		return fmt.Errorf("source config.json corrupt at %s: %w", filepath.Join(s.root, configFile), err)
+	}
+	return nil
+}
+
 // Close releases the directory.
-func (s *UntrustedSource) Close() { _ = s.dir.Close() }
+func (s *HarvestSource) Close() { _ = s.dir.Close() }
 
 // Root returns the path to the .ask/ directory.
-func (s *UntrustedSource) Root() string { return s.root }
+func (s *HarvestSource) Root() string { return s.root }
 
-func (s *UntrustedSource) lstat(name string) (os.FileInfo, error) { return s.dir.Lstat(name) }
+func (s *HarvestSource) lstat(name string) (os.FileInfo, error) { return s.dir.Lstat(name) }
 
 // fileKind names what fi is, for a refusal.
 func fileKind(fi os.FileInfo) string {
@@ -124,7 +141,7 @@ func fileKind(fi os.FileInfo) string {
 	return "a device"
 }
 
-func (s *UntrustedSource) checkRegular(name string, fi os.FileInfo) error {
+func (s *HarvestSource) checkRegular(name string, fi os.FileInfo) error {
 	if fi.Mode().IsRegular() {
 		return nil
 	}
@@ -134,7 +151,7 @@ func (s *UntrustedSource) checkRegular(name string, fi os.FileInfo) error {
 // openRegular opens a regular file of the store. Anything else is refused
 // by its kind before it is opened. The second check, on what was opened,
 // and O_NONBLOCK are for a file swapped in between.
-func (s *UntrustedSource) openRegular(name string, flag int) (*os.File, os.FileInfo, error) {
+func (s *HarvestSource) openRegular(name string, flag int) (*os.File, os.FileInfo, error) {
 	fi, err := s.dir.Lstat(name)
 	if err == nil {
 		err = s.checkRegular(name, fi)
@@ -160,7 +177,7 @@ func (s *UntrustedSource) openRegular(name string, flag int) (*os.File, os.FileI
 
 // Lock takes the store's lock as FileStore.Lock does. A lock file that is
 // not a regular file is refused, so nothing is created through it.
-func (s *UntrustedSource) Lock() (*StoreLock, error) {
+func (s *HarvestSource) Lock() (*StoreLock, error) {
 	f, _, err := s.openRegular(lockFile, os.O_CREATE|os.O_RDWR)
 	if err != nil {
 		return nil, fmt.Errorf("open source lock: %w", err)
@@ -168,49 +185,120 @@ func (s *UntrustedSource) Lock() (*StoreLock, error) {
 	return lockOpened(f, filepath.Join(s.root, lockFile))
 }
 
-// ListIDs is FileStore.ListIDs. The caller has checked that items/ is a
-// directory (checkHarvestDirs).
-func (s *UntrustedSource) ListIDs() ([]string, error) {
-	d, err := s.dir.OpenFile(itemsSubdir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
-	if errors.Is(err, os.ErrNotExist) {
-		return []string{}, nil
-	}
+// ListIDs is FileStore.ListIDs.
+func (s *HarvestSource) ListIDs() ([]string, error) {
+	entries, err := s.readDir(itemsSubdir)
 	if err != nil {
-		return nil, fmt.Errorf("read items dir: %w", err)
-	}
-	defer d.Close()
-	entries, err := d.ReadDir(-1)
-	if err != nil {
-		return nil, fmt.Errorf("read items dir: %w", err)
+		return nil, err
 	}
 	return itemFileIDs(entries), nil
 }
 
-func (s *UntrustedSource) readItemFile(name string) ([]byte, error) {
+// readDir lists one of the store's directories; a missing one is empty.
+// The caller has checked that it is a directory (checkHarvestDirs).
+func (s *HarvestSource) readDir(name string) ([]os.DirEntry, error) {
+	d, err := s.dir.OpenFile(name, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s dir: %w", name, err)
+	}
+	defer d.Close()
+	entries, err := d.ReadDir(-1)
+	if err != nil {
+		return nil, fmt.Errorf("read %s dir: %w", name, err)
+	}
+	return entries, nil
+}
+
+// readFile reads a regular file of the store, of at most max bytes; 0 is
+// no limit.
+func (s *HarvestSource) readFile(name string, max int64) ([]byte, error) {
 	f, fi, err := s.openRegular(name, os.O_RDONLY)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	tooBig := fmt.Errorf(".ask/%s is larger than %d bytes", name, MaxUntrustedItemSize)
-	if fi.Size() > MaxUntrustedItemSize {
-		return nil, tooBig
+	tooBig := fmt.Errorf(".ask/%s is larger than %d bytes", name, max)
+	var r io.Reader = f
+	if max > 0 {
+		if fi.Size() > max {
+			return nil, tooBig
+		}
+		r = io.LimitReader(f, max+1)
 	}
-	b, err := io.ReadAll(io.LimitReader(f, MaxUntrustedItemSize+1))
+	b, err := io.ReadAll(r)
 	if err != nil {
 		return nil, fmt.Errorf("read .ask/%s: %w", name, err)
 	}
-	if len(b) > MaxUntrustedItemSize {
+	if max > 0 && int64(len(b)) > max {
 		return nil, tooBig
 	}
 	return b, nil
 }
 
-// readSource reads one item and decides what of it is imported. The subs
-// file and the fire record are looked for and never opened.
-func (s *UntrustedSource) readSource(id string, _ time.Time) (harvestItem, error) {
+// readFull reads one item with its subscriptions and fire record, all as
+// they are. Both files are found by exact name among their directory's
+// entries, as LoadSubs and readFiresFile find them, so that one named for
+// another spelling of the id is not read as this item's on a filesystem
+// that folds case.
+func (s *HarvestSource) readFull(id string, now time.Time) (harvestItem, error) {
 	itemName := itemsSubdir + "/" + id + ".json"
-	b, err := s.readItemFile(itemName)
+	b, err := s.readFile(itemName, 0)
+	if err != nil {
+		return harvestItem{}, err
+	}
+	it, err := decodeItem(id, b)
+	if err != nil {
+		return harvestItem{}, err
+	}
+	src := harvestItem{id: id, item: it, subs: emptySubs(id)}
+
+	entries, err := s.readDir(subsSubdir)
+	if err != nil {
+		return harvestItem{}, err
+	}
+	if err := straySubsError(entries, id); err != nil {
+		return harvestItem{}, err
+	}
+	if hasEntry(entries, id+".json") {
+		name := subsSubdir + "/" + id + ".json"
+		if b, err = s.readFile(name, 0); err != nil {
+			return harvestItem{}, err
+		}
+		if src.subs, err = decodeSubs(id, b); err != nil {
+			return harvestItem{}, err
+		}
+		src.files = append(src.files, name)
+	}
+
+	if entries, err = s.readDir(firesSubdir); err != nil {
+		return harvestItem{}, err
+	}
+	if hasEntry(entries, id+".jsonl") {
+		name := firesSubdir + "/" + id + ".jsonl"
+		if b, err = s.readFile(name, 0); err != nil {
+			return harvestItem{}, err
+		}
+		src.fires, _ = fireRecordLines(b)
+		src.running = runningFires(id, src.fires, now)
+		src.files = append(src.files, name)
+	}
+	src.files = append(src.files, itemName)
+	return src, nil
+}
+
+func hasEntry(entries []os.DirEntry, name string) bool {
+	return slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == name })
+}
+
+// readText reads one item and decides what of it a text-only harvest
+// imports. The subs file and the fire record are looked for and never
+// opened.
+func (s *HarvestSource) readText(id string, _ time.Time) (harvestItem, error) {
+	itemName := itemsSubdir + "/" + id + ".json"
+	b, err := s.readFile(itemName, MaxUntrustedItemSize)
 	if err != nil {
 		return harvestItem{}, err
 	}
@@ -333,8 +421,10 @@ func shownText(s string, max int) (text string, whole bool) {
 	return text, text == s
 }
 
-// removeSource deletes the files readSource found, the item last.
-func (s *UntrustedSource) removeSource(it harvestItem) error {
+// removeSource deletes the files that were read or named for the item, the
+// item last, so that a delete that fails part-way leaves an item the next
+// run finds and finishes.
+func (s *HarvestSource) removeSource(it harvestItem) error {
 	for _, name := range it.files {
 		if err := s.dir.Remove(name); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return fmt.Errorf("cleanup source: %w", err)
@@ -343,8 +433,8 @@ func (s *UntrustedSource) removeSource(it harvestItem) error {
 	return nil
 }
 
-// HarvestUntrusted is Harvest from a source that is not trusted. It
-// imports an item's text and nothing that a program acts on (spec
+// HarvestUntrusted is the text-only harvest, what `ask harvest` does unless
+// --full is given: Harvest from a source that is not trusted. It imports an item's text and nothing that a program acts on (spec
 // §14.7.2): see importedItem for the fields. Only open items are imported;
 // the others are listed under Skipped. Every rule of Harvest about
 // redelivery, collisions and refusals holds, with the comparison made
@@ -358,6 +448,6 @@ func (s *UntrustedSource) removeSource(it harvestItem) error {
 // called after the last copy and before the first removal, so that what was
 // left out has been named by the time its source is gone, even if the
 // removal then fails.
-func HarvestUntrusted(target *FileStore, source *UntrustedSource, clean bool, report func(*HarvestResult)) (*HarvestResult, error) {
-	return harvest(target, source, clean, report)
+func HarvestUntrusted(target *FileStore, source *HarvestSource, clean bool, report func(*HarvestResult)) (*HarvestResult, error) {
+	return harvest(target, source, source.readText, clean, report)
 }

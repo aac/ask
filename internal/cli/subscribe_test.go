@@ -551,7 +551,7 @@ func TestHarvestCopiesSubscriptions(t *testing.T) {
 	}
 
 	inDir(t, mainDir)
-	if code, _, errOut := subsRun(t, "harvest", "--from", srcDir, "--clean"); code != 0 {
+	if code, _, errOut := subsRun(t, "harvest", "--from", srcDir, "--full", "--clean"); code != 0 {
 		t.Fatalf("harvest: exit %d; stderr %q", code, errOut)
 	}
 	got, err := os.ReadFile(subsFilePath(mainDir, id))
@@ -589,7 +589,7 @@ func TestHarvestRefusesUnreadableSubscriptions(t *testing.T) {
 		t.Fatal(err)
 	}
 	inDir(t, mainDir)
-	if code, _, _ := subsRun(t, "harvest", "--from", srcDir, "--clean"); code != 5 {
+	if code, _, _ := subsRun(t, "harvest", "--from", srcDir, "--full", "--clean"); code != 5 {
 		t.Fatalf("harvest with a corrupt subs file: exit %d, want 5", code)
 	}
 	if _, err := os.Stat(filepath.Join(mainDir, ".ask", "items", id+".json")); !errors.Is(err, os.ErrNotExist) {

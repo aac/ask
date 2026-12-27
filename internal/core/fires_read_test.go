@@ -109,7 +109,7 @@ func TestHarvestFireRecordRefusals(t *testing.T) {
 		if err := os.MkdirAll(filepath.Join(src.root, firesSubdir, "ask-aaaa.jsonl"), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		_, err := Harvest(tgt, src, true)
+		_, err := harvestFull(t, tgt, src, true)
 		if !errors.Is(err, ErrUnreadableSource) {
 			t.Fatalf("err = %v, want ErrUnreadableSource", err)
 		}
@@ -125,7 +125,7 @@ func TestHarvestFireRecordRefusals(t *testing.T) {
 		tgt := harvestSeed(t, t.TempDir(), "01HXFIRESREAD00000000000F")
 		firesReadPlant(t, src, "ask-aaaa.jsonl", firesReadRecord)
 		stray := firesReadPlant(t, tgt, "ASK-AAAA.jsonl", "theirs\n")
-		_, err := Harvest(tgt, src, true)
+		_, err := harvestFull(t, tgt, src, true)
 		if !errors.Is(err, ErrStrayTarget) || !strings.Contains(err.Error(), "fires/ASK-AAAA.jsonl (source ask-aaaa)") {
 			t.Fatalf("err = %v, want ErrStrayTarget naming fires/ASK-AAAA.jsonl", err)
 		}
@@ -149,7 +149,7 @@ func TestHarvestCarriesOnlyRecordLines(t *testing.T) {
 		`{"v":1,"fire":"aaaaaaaa","sub":"bbbbbbbb","phase":"neither"}`+"\n"+long+"\n")
 	// A record with no record line in it still arrives as a file, empty.
 	firesReadPlant(t, src, "ask-bbbb.jsonl", "nothing here is a record\n")
-	if _, err := Harvest(tgt, src, false); err != nil {
+	if _, err := harvestFull(t, tgt, src, false); err != nil {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(filepath.Join(tgt.root, firesSubdir, "ask-aaaa.jsonl"))
